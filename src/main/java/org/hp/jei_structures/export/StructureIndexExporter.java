@@ -379,16 +379,17 @@ public final class StructureIndexExporter {
                 JeiStructures.LOGGER.debug("Using current loot table definition instead of captured metadata: {}", tableId);
                 continue;
             }
+            // 优先使用当前服务端数据包实时解析战利品表，确保改数据包后执行 /jei_structures export 可立即刷新；仅当实时解析无条目时回退旧采集快照。
+            StructureIndexCache.LootTableDetail resolvedDetail = lootResolver != null ? buildLootTableDetail(tableId, lootResolver) : null;
+            if (resolvedDetail != null && resolvedDetail.entries != null && !resolvedDetail.entries.isEmpty()) {
+                mergeLootTableDetail(target, resolvedDetail, true);
+                continue;
+            }
             StructureIndexCache.LootTableDetail capturedDetail = findLootTableDetail(source.lootTableDetails, tableId);
             if (capturedDetail != null && capturedDetail.entries != null && !capturedDetail.entries.isEmpty()) {
                 mergeLootTableDetail(target, capturedDetail, true);
-                continue;
-            }
-            if (findLootTableDetail(target.lootTables, tableId) == null && lootResolver != null) {
-                StructureIndexCache.LootTableDetail resolvedDetail = buildLootTableDetail(tableId, lootResolver);
-                if (resolvedDetail != null) {
-                    mergeLootTableDetail(target, resolvedDetail, false);
-                }
+            } else if (resolvedDetail != null && findLootTableDetail(target.lootTables, tableId) == null) {
+                mergeLootTableDetail(target, resolvedDetail, false);
             }
         }
         LinkedHashSet<String> itemIds = new LinkedHashSet<>(target.itemIds != null ? target.itemIds : List.of());
