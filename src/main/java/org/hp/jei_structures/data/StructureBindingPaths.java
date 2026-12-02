@@ -40,4 +40,9 @@ public final class StructureBindingPaths {
     public static Path getReportRunRoot(String runId) {
         return getReportsRoot().resolve(runId);
     }
+
+    // 采集结果直接写入 exports 目录，方便自动合并导出最终结构索引成品。
+    public static Path getExportRunRoot(String runId) {
+        return getExportsRoot().resolve(runId);
+    }
 }

@@ -55,9 +55,12 @@ public final class StructureBindingLoader {
     private static void loadExportStructureToMobsDir(Path root, StructureBindingData data) {
         for (JsonObject json : readExportJsonObjects(root, "structure_to_mobs")) {
             for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
+                if (entry.getKey().isBlank()) {
+                    JeiStructures.LOGGER.warn("Skipped export mob binding with an empty structure id");
+                    continue;
+                }
                 List<String> entityIds = readStringArray(entry.getValue());
-                if (entry.getKey().isBlank() || entityIds.isEmpty()) {
-                    JeiStructures.LOGGER.warn("Skipped export mob binding with an empty structure id or entity list");
+                if (entityIds.isEmpty()) {
                     continue;
                 }
                 data.addExportMobBinding(entry.getKey(), entityIds);

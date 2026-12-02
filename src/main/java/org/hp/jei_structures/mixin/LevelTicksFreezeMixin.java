@@ -15,8 +15,12 @@ public abstract class LevelTicksFreezeMixin<T> {
 
     @Inject(method = "tick(JILjava/util/function/BiConsumer;)V", at = @At("HEAD"), cancellable = true)
     private void jei_structures$freezeScheduledTicks(long gameTime, int maxTicks, BiConsumer<BlockPos, T> ticker, CallbackInfo callbackInfo) {
-        if (DebugCaptureTickFreeze.isFrozenOnServerThread()) {
-            callbackInfo.cancel();
+        if (!DebugCaptureTickFreeze.isFrozenOnServerThread()) {
+            return;
         }
+        if (DebugCaptureTickFreeze.shouldAllowBlockTicks((LevelTicks<?>) (Object) this)) {
+            return;
+        }
+        callbackInfo.cancel();
     }
 }

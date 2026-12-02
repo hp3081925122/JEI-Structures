@@ -16,6 +16,7 @@
     "EndDragonFightFreezeMixin",
     "LevelTicksFreezeMixin",
     "LivingEntityPushFreezeMixin",
+    "MinecraftServerSprintMixin",
     "MobDespawnFreezeMixin",
     "NaturalSpawnerCaptureMixin",
     "PlacedFeatureCaptureSkipMixin",

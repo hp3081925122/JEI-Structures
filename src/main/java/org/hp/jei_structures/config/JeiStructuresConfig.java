@@ -15,6 +15,11 @@ public final class JeiStructuresConfig {
     private static final ForgeConfigSpec.BooleanValue CAPTURE_SKIP_CHUNK_SAVING;
     private static final ForgeConfigSpec.BooleanValue CAPTURE_SKIP_FEATURES;
     private static final ForgeConfigSpec.BooleanValue CAPTURE_SKIP_CHUNK_GENERATION_MOBS;
+    private static final ForgeConfigSpec.IntValue SIM_WAKE_PROBE_TICKS;
+    private static final ForgeConfigSpec.IntValue SIM_MAX_PROBE_POINTS;
+    private static final ForgeConfigSpec.IntValue SIM_ROLLS_PER_STRUCTURE;
+    private static final ForgeConfigSpec.BooleanValue SIM_FALLBACK_TO_REAL_LOCATE;
+    private static final ForgeConfigSpec.BooleanValue SIM_TEMPORARY_NORMAL_DIFFICULTY;
     private static final ForgeConfigSpec.BooleanValue DEBUG_RENDER_TIMING;
 
     static {
@@ -77,6 +82,36 @@ public final class JeiStructuresConfig {
                         "采集期间跳过区块生成时按群系刷出的动物。"
                 )
                 .define("skipChunkGenerationMobs", true);
+        SIM_WAKE_PROBE_TICKS = builder
+                .comment(
+                        "Local tick count to advance at each trigger probe point during simulated capture to wake tick/proximity-based bosses and spawners.",
+                        "模拟放置采集期间，在每个触发探针点推进的局部游戏刻数量，用于唤醒依赖 Tick 或玩家靠近的 Boss 与刷怪方块。"
+                )
+                .defineInRange("simWakeProbeTicks", 25, 0, 200);
+        SIM_MAX_PROBE_POINTS = builder
+                .comment(
+                        "Maximum number of clustered trigger probe points to visit per structure during simulated capture.",
+                        "模拟放置采集期间，单个结构最多巡游的触发探针点聚类数量。"
+                )
+                .defineInRange("simMaxProbePoints", 10, 1, 64);
+        SIM_ROLLS_PER_STRUCTURE = builder
+                .comment(
+                        "Number of simulated placements per structure to merge random room/loot variants.",
+                        "每个结构在模拟采集时连续放置并合并去重的次数，用于覆盖随机拼图房间。"
+                )
+                .defineInRange("simRollsPerStructure", 1, 1, 10);
+        SIM_FALLBACK_TO_REAL_LOCATE = builder
+                .comment(
+                        "Fall back to natural structure location when simulated placement cannot generate a valid StructureStart.",
+                        "当模拟放置无法生成有效结构起点时，是否自动回退到真实世界定位采集。"
+                )
+                .define("simFallbackToRealLocate", true);
+        SIM_TEMPORARY_NORMAL_DIFFICULTY = builder
+                .comment(
+                        "Temporarily switch from Peaceful to Normal difficulty during simulated capture so hostile bosses can spawn, then restore.",
+                        "若当前存档处于和平难度，模拟采集期间临时切换为普通难度并在结束后恢复，确保敌对 Boss 能正常刷出。"
+                )
+                .define("simTemporaryNormalDifficulty", true);
         builder.pop();
         builder.push("debugRender");
         DEBUG_RENDER_TIMING = builder
@@ -130,6 +165,26 @@ public final class JeiStructuresConfig {
 
     public static boolean captureSkipChunkGenerationMobs() {
         return CAPTURE_SKIP_CHUNK_GENERATION_MOBS.get();
+    }
+
+    public static int simWakeProbeTicks() {
+        return SIM_WAKE_PROBE_TICKS.get();
+    }
+
+    public static int simMaxProbePoints() {
+        return SIM_MAX_PROBE_POINTS.get();
+    }
+
+    public static int simRollsPerStructure() {
+        return SIM_ROLLS_PER_STRUCTURE.get();
+    }
+
+    public static boolean simFallbackToRealLocate() {
+        return SIM_FALLBACK_TO_REAL_LOCATE.get();
+    }
+
+    public static boolean simTemporaryNormalDifficulty() {
+        return SIM_TEMPORARY_NORMAL_DIFFICULTY.get();
     }
 
     public static boolean debugRenderTiming() {

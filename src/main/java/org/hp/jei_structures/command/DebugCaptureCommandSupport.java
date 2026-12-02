@@ -61,7 +61,7 @@ final class DebugCaptureCommandSupport {
     static int handleDebugCaptureStart(CommandSourceStack source, DebugStructureCaptureTypes.StartResult result) {
         return switch (result.state()) {
             case STARTED -> {
-                source.sendSuccess(() -> Component.translatable("jei_structures.command.debug_capture.start", result.structureCount(), result.speedMultiplier(), result.outputRoot()), true);
+                source.sendSuccess(() -> Component.translatable("jei_structures.command.debug_capture.start", result.structureCount(), result.outputRoot()), true);
                 yield 1;
             }
             case BUSY -> {

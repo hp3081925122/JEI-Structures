@@ -4,16 +4,24 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.living.LivingAttackEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
+import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.hp.jei_structures.command.StructureExportCommands;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
-import org.hp.jei_structures.debug.DebugStructureCaptureManager;
+import org.hp.jei_structures.debug.DebugCaptureChunkTickets;
+import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
 import org.hp.jei_structures.debug.DebugCaptureStallWatchdog;
+import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
 import org.hp.jei_structures.debug.DebugStructureCheckConcurrency;
+import org.hp.jei_structures.debug.DebugStructureSimulateCaptureManager;
 import org.hp.jei_structures.debug.StructureCaptureEntityFilter;
 import org.hp.jei_structures.export.StructureIndexExporter;
 import org.hp.jei_structures.tracker.CurrentStructureTracker;
@@ -38,11 +46,11 @@ public final class ForgeEvents {
             return;
         }
         DebugStructureCheckConcurrency.tickPendingDisable();
-        DebugStructureCaptureManager.tick(event.getServer());
+        DebugStructureSimulateCaptureManager.tick(event.getServer());
         CurrentStructureTracker.tick(event.getServer());
     }
 
-    // 在服务器启动完成后，仅在结构索引没有有效内容时执行正式导出。
+    // 在服务器启动完成后，仅在结构索引没有有效内容时执行基础导出。
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         StructureIndexCache cache = StructureIndexCacheLoader.load();
@@ -55,6 +63,18 @@ public final class ForgeEvents {
         } catch (Exception exception) {
             JeiStructures.LOGGER.error("Automatic structure index export failed", exception);
         }
+    }
+
+    // 服务器停止后统一复位采集相关的全局静态状态，确保同客户端切换存档时零残留。
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        DebugStructureSimulateCaptureManager.onServerStopped();
+        DebugCaptureChunkTickets.resetOnServerStopped();
+        CurrentStructureTracker.resetOnServerStopped();
+        DebugCaptureTickFreeze.unfreeze();
+        DebugCaptureOptimizationGuard.disable();
+        DebugCaptureStallWatchdog.stop();
+        DebugStructureCheckConcurrency.disable();
     }
 
     // 在自然生成流程结束前给生物写入可持久化的自然生成标记。
@@ -72,6 +92,29 @@ public final class ForgeEvents {
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-        DebugStructureCaptureManager.recordJoinedEntity(event.getEntity(), event.getLevel());
+        DebugStructureSimulateCaptureManager.recordJoinedEntity(event.getEntity(), event.getLevel());
+    }
+
+    // 局部唤醒探测期间保护临时切回生存态的采集玩家不受到攻击与伤害。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onLivingAttack(LivingAttackEvent event) {
+        if (DebugCaptureTickFreeze.isProtectedPlayer(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onLivingHurt(LivingHurtEvent event) {
+        if (DebugCaptureTickFreeze.isProtectedPlayer(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    // 局部唤醒探测期间拦截试验场附近的爆炸，防止 Boss 炸毁试验场区块。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onExplosionStart(ExplosionEvent.Start event) {
+        if (event.getExplosion() != null && DebugCaptureTickFreeze.shouldCancelExplosion(event.getLevel(), event.getExplosion().getPosition())) {
+            event.setCanceled(true);
+        }
     }
 }

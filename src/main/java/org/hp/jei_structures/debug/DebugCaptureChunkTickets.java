@@ -102,6 +102,13 @@ public final class DebugCaptureChunkTickets {
         CAPTURE_TICKET_COUNTS.clear();
     }
 
+    // 在服务器停止/退出存档后彻底清空所有区块记录，防止同进程切换存档时误跳过新存档的区块存盘。
+    public static void resetOnServerStopped() {
+        CAPTURED_CHUNKS.clear();
+        CAPTURE_TICKET_COUNTS.clear();
+        FEATURE_SKIPPED_CHUNKS.clear();
+    }
+
     public static boolean isCapturedChunk(ServerLevel level, ChunkPos chunkPos) {
         LongSet captured = CAPTURED_CHUNKS.get(level.dimension());
         return captured != null && captured.contains(chunkPos.toLong());

@@ -10,6 +10,7 @@ import mezz.jei.api.registration.IModIngredientRegistration;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -27,6 +28,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @JeiPlugin
 public final class JeiStructuresPlugin implements IModPlugin {
@@ -34,6 +37,9 @@ public final class JeiStructuresPlugin implements IModPlugin {
     private static volatile CachedRecipes cachedRecipes;
     private static volatile IJeiRuntime runtime;
     private static volatile StructureRecipeCategory category;
+    private static volatile List<StructureRecipe> registeredJeiRecipes = List.of();
+    private static final Set<ResourceLocation> REGISTERED_BIOME_IDS = ConcurrentHashMap.newKeySet();
+    private static final AtomicBoolean RUNTIME_SYNC_QUEUED = new AtomicBoolean(false);
     private final ResourceLocation pluginId = ResourceLocation.fromNamespaceAndPath(JeiStructures.MODID, "plugin");
 
     @Override
@@ -44,6 +50,12 @@ public final class JeiStructuresPlugin implements IModPlugin {
     @Override
     public void registerIngredients(IModIngredientRegistration registration) {
         List<StructureBiomeIcon> biomes = buildBiomeIngredients(StructureIndexCacheLoader.load());
+        REGISTERED_BIOME_IDS.clear();
+        for (StructureBiomeIcon biome : biomes) {
+            if (biome != null && biome.biomeId() != null) {
+                REGISTERED_BIOME_IDS.add(biome.biomeId());
+            }
+        }
         registration.register(BiomeIngredient.INSTANCE, biomes, BiomeIngredient.INSTANCE, BiomeIngredient.INSTANCE);
     }
 
@@ -56,7 +68,9 @@ public final class JeiStructuresPlugin implements IModPlugin {
 
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
-        registration.addRecipes(StructureRecipeCategory.TYPE, getSharedRecipes());
+        List<StructureRecipe> initialRecipes = getSharedRecipes();
+        registeredJeiRecipes = initialRecipes;
+        registration.addRecipes(StructureRecipeCategory.TYPE, initialRecipes);
     }
 
     @Override
@@ -69,10 +83,12 @@ public final class JeiStructuresPlugin implements IModPlugin {
         registration.addTypedRecipeManagerPlugin(StructureRecipeCategory.TYPE, new StructureRecipeLookupPlugin());
     }
 
-    // 保存 JEI 运行时对象，供当前结构按键打开对应配方页面。
+    // 保存 JEI 运行时对象并监听索引更新，确保采集自动导出后无需重启即可查看最新结构数据。
     @Override
     public void onRuntimeAvailable(IJeiRuntime jeiRuntime) {
         runtime = jeiRuntime;
+        StructureIndexCacheLoader.registerCacheUpdateListener(JeiStructuresPlugin::scheduleRuntimeSync);
+        scheduleRuntimeSync();
 
         JeiStructures.LOGGER.debug("JEI runtime became available for current structure opener");
     }
@@ -80,8 +96,67 @@ public final class JeiStructuresPlugin implements IModPlugin {
     @Override
     public void onRuntimeUnavailable() {
         runtime = null;
+        registeredJeiRecipes = List.of();
+        REGISTERED_BIOME_IDS.clear();
 
         JeiStructures.LOGGER.debug("JEI runtime became unavailable for current structure opener");
+    }
+
+    // 投递到客户端渲染线程同步 JEI 运行时配方与新增群系，避免在服务端线程或查询遍历期间直接改动 JEI 内部表。
+    public static void scheduleRuntimeSync() {
+        if (runtime == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) {
+            return;
+        }
+        if (!RUNTIME_SYNC_QUEUED.compareAndSet(false, true)) {
+            return;
+        }
+        minecraft.execute(JeiStructuresPlugin::syncRuntimeRecipesOnMainThread);
+    }
+
+    private static void syncRuntimeRecipesOnMainThread() {
+        RUNTIME_SYNC_QUEUED.set(false);
+        IJeiRuntime currentRuntime = runtime;
+        if (currentRuntime == null) {
+            return;
+        }
+        try {
+            StructureIndexCache cache = StructureIndexCacheLoader.load();
+            List<StructureBiomeIcon> addedBiomes = new ArrayList<>();
+            for (StructureBiomeIcon biome : buildBiomeIngredients(cache)) {
+                if (biome != null && biome.biomeId() != null && REGISTERED_BIOME_IDS.add(biome.biomeId())) {
+                    addedBiomes.add(biome);
+                }
+            }
+            if (!addedBiomes.isEmpty()) {
+                currentRuntime.getIngredientManager().addIngredientsAtRuntime(BiomeIngredient.INSTANCE, addedBiomes);
+            }
+
+            List<StructureRecipe> latestRecipes = getSharedRecipes();
+            List<StructureRecipe> previousRecipes = registeredJeiRecipes;
+            if (latestRecipes == previousRecipes) {
+                return;
+            }
+            if (previousRecipes != null && !previousRecipes.isEmpty()) {
+                currentRuntime.getRecipeManager().hideRecipes(StructureRecipeCategory.TYPE, previousRecipes);
+            }
+            if (!latestRecipes.isEmpty()) {
+                currentRuntime.getRecipeManager().addRecipes(StructureRecipeCategory.TYPE, latestRecipes);
+            }
+            currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.TYPE);
+            registeredJeiRecipes = latestRecipes;
+            JeiStructures.LOGGER.info(
+                    "Synchronized JEI structure recipes at runtime: hiddenOld={}, addedNew={}, addedBiomes={}",
+                    previousRecipes != null ? previousRecipes.size() : 0,
+                    latestRecipes.size(),
+                    addedBiomes.size()
+            );
+        } catch (Throwable throwable) {
+            JeiStructures.LOGGER.error("Failed to synchronize JEI structure recipes at runtime", throwable);
+        }
     }
 
     // 根据当前结构 ID 打开 EMI 原生页面，失败时回退到 JEI 页面。
@@ -233,6 +308,9 @@ public final class JeiStructuresPlugin implements IModPlugin {
 
         private CachedLookup getLookup() {
             List<StructureRecipe> recipes = getSharedRecipes();
+            if (runtime != null && recipes != registeredJeiRecipes) {
+                scheduleRuntimeSync();
+            }
             CachedLookup snapshot = cachedLookup;
             if (snapshot != null && snapshot.recipes == recipes) {
                 return snapshot;

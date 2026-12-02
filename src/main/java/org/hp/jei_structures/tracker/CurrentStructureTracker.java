@@ -49,6 +49,12 @@ public final class CurrentStructureTracker {
         LAST_SENT_STRUCTURE.keySet().removeIf(playerId -> server.getPlayerList().getPlayer(playerId) == null);
     }
 
+    // 切换存档时清空玩家结构状态缓存，避免新世界沿用旧世界的记录。
+    public static void resetOnServerStopped() {
+        LAST_SENT_STRUCTURE.clear();
+        tickCounter = 0;
+    }
+
     // 根据当前结构索引建立服务器端可查询的结构对象缓存。
     private static List<TrackedStructure> getTrackedStructures(MinecraftServer server) {
         StructureIndexCache cache = StructureIndexCacheLoader.load();

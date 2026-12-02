@@ -13,6 +13,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -20,9 +22,27 @@ public final class StructureIndexCacheLoader {
 
     private static final int BINARY_CACHE_FORMAT = 1;
     private static final int LEGACY_JSON_VERSION = 11;
+    private static final List<Runnable> CACHE_UPDATE_LISTENERS = new CopyOnWriteArrayList<>();
     private static volatile CachedIndex cached;
 
     private StructureIndexCacheLoader() {
+    }
+
+    // 注册结构索引更新回调，供客户端在采集自动导出后即时刷新 JEI 运行时配方。
+    public static void registerCacheUpdateListener(Runnable listener) {
+        if (listener != null && !CACHE_UPDATE_LISTENERS.contains(listener)) {
+            CACHE_UPDATE_LISTENERS.add(listener);
+        }
+    }
+
+    private static void notifyCacheUpdated() {
+        for (Runnable listener : CACHE_UPDATE_LISTENERS) {
+            try {
+                listener.run();
+            } catch (Throwable throwable) {
+                JeiStructures.LOGGER.warn("Failed to run structure index cache update listener", throwable);
+            }
+        }
     }
 
     public static StructureIndexCache load() {
@@ -49,6 +69,7 @@ public final class StructureIndexCacheLoader {
             Path sourcePath = getSourcePath();
             cached = new CachedIndex(cache, sourcePath, getLastModifiedTime(sourcePath));
         }
+        notifyCacheUpdated();
     }
 
     public static synchronized void writeExportedCache(StructureIndexCache cache) throws IOException {
@@ -82,6 +103,7 @@ public final class StructureIndexCacheLoader {
         }
         cached = new CachedIndex(cache, binaryPath, getLastModifiedTime(binaryPath));
         JeiStructures.LOGGER.info("Saved compressed structure index: structures={}, uniqueLootTables={}, file={}", cache.structures.size(), cache.lootTableDetails.size(), binaryPath);
+        notifyCacheUpdated();
     }
 
     private static StructureIndexCache loadFromDisk() {
