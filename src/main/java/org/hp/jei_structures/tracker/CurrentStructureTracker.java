@@ -11,6 +11,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
+import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
+import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
 import org.hp.jei_structures.network.CurrentStructurePayload;
 
 import java.util.ArrayList;
@@ -38,7 +40,7 @@ public final class CurrentStructureTracker {
     }
 
     public static void tick(MinecraftServer server) {
-        if (server == null) {
+        if (server == null || DebugCaptureOptimizationGuard.isCaptureActive() || DebugCaptureTickFreeze.isFrozenOnServerThread()) {
             return;
         }
         tickCounter++;

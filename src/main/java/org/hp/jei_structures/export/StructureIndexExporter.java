@@ -22,7 +22,12 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.core.HolderSet;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -103,13 +108,14 @@ public final class StructureIndexExporter {
                 || !bindingData.getExportStructureToLootBindings().isEmpty();
 
         LootTableItemResolver lootResolver = new LootTableItemResolver(resourceManager, itemRegistry, registryAccess, lootResolverLevel);
+        ExportSessionContext exportContext = new ExportSessionContext(resourceManager, lootResolverLevel);
         List<StructureIndexCache.StructureEntry> entries = new ArrayList<>();
         int skippedCount = 0;
 
         for (ResourceLocation structureId : structureRegistry.keySet()) {
             try {
                 Structure structure = structureRegistry.get(structureId);
-                StructureIndexCache.StructureEntry entry = exportStructure(structureId, structure, resourceManager, lootResolver, biomeRegistry, biomeDimensions, bindingData, blacklistData, specialInfoData);
+                StructureIndexCache.StructureEntry entry = exportStructure(structureId, structure, resourceManager, lootResolver, exportContext, biomeRegistry, biomeDimensions, bindingData, blacklistData, specialInfoData);
                 if (entry != null) {
                     entries.add(entry);
                 } else {
@@ -122,7 +128,7 @@ public final class StructureIndexExporter {
             }
         }
 
-        applyExportBindings(entries, bindingData, lootResolver, blacklistData, specialInfoData);
+        applyExportBindings(entries, bindingData, lootResolver, exportContext, blacklistData, specialInfoData);
         entries.sort(Comparator.comparing(entry -> entry.structureId));
         cache.structures = entries;
         cache.compactLootTables();
@@ -144,7 +150,7 @@ public final class StructureIndexExporter {
         return path;
     }
 
-    private static StructureIndexCache.StructureEntry exportStructure(ResourceLocation structureId, Structure structure, ResourceManager resourceManager, LootTableItemResolver lootResolver, Registry<Biome> biomeRegistry, Map<String, List<String>> biomeDimensions, StructureBindingData bindingData, StructureBlacklistData blacklistData, StructureSpecialInfoData specialInfoData) {
+    private static StructureIndexCache.StructureEntry exportStructure(ResourceLocation structureId, Structure structure, ResourceManager resourceManager, LootTableItemResolver lootResolver, ExportSessionContext exportContext, Registry<Biome> biomeRegistry, Map<String, List<String>> biomeDimensions, StructureBindingData bindingData, StructureBlacklistData blacklistData, StructureSpecialInfoData specialInfoData) {
         JsonObject structureJson = readJson(resourceManager, toStructureJsonLocation(structureId));
         if (structureJson == null) {
             return null;
@@ -166,28 +172,34 @@ public final class StructureIndexExporter {
         LinkedHashSet<String> allMobEntityIds = new LinkedHashSet<>();
 
         collectStructureSpawns(structureJson, spawnOverrideEntities);
+        spawnOverrideEntities.removeIf(entityId -> !exportContext.isMobEntityId(entityId));
         allMobEntityIds.addAll(spawnOverrideEntities);
 
         ResourceLocation startPool = getResourceLocation(structureJson, "start_pool");
         if (startPool != null) {
-            collectTemplatesFromPool(resourceManager, startPool, templateIds, new LinkedHashSet<>(), new LinkedHashSet<>());
+            collectTemplatesFromPool(exportContext, startPool, templateIds, new LinkedHashSet<>(), new LinkedHashSet<>());
         }
         JeiStructures.LOGGER.debug("Structure {} start pool: {}, template count: {}", structureId, startPool, templateIds.size());
 
         for (String templateId : templateIds) {
-            TemplateScanResult result = scanTemplate(resourceManager, ResourceLocation.tryParse(templateId));
+            TemplateScanResult result = exportContext.scanTemplate(ResourceLocation.tryParse(templateId));
             if (result == null) {
                 continue;
             }
             templateEntities.addAll(result.directEntities);
             allMobEntityIds.addAll(result.directEntities);
             entry.spawners.addAll(result.spawners);
-            entry.containers.addAll(result.containers);
-            entry.suspiciousBlocks.addAll(result.suspiciousBlocks);
+            for (StructureIndexCache.LootBinding container : result.containers) {
+                entry.containers.add(copyLootBinding(container));
+            }
+            for (StructureIndexCache.LootBinding suspicious : result.suspiciousBlocks) {
+                entry.suspiciousBlocks.add(copyLootBinding(suspicious));
+            }
             entry.specialDisplayBlocks = mergeLists(entry.specialDisplayBlocks, new ArrayList<>(result.specialDisplayBlocks));
         }
         if (structure != null) {
             LinkedHashSet<String> markerEntities = StructureCodeAnalyzer.collectStructureGeneratedEntities(structure);
+            markerEntities.removeIf(entityId -> !exportContext.isMobEntityId(entityId));
             templateEntities.addAll(markerEntities);
             allMobEntityIds.addAll(markerEntities);
         }
@@ -253,7 +265,7 @@ public final class StructureIndexExporter {
         return entry;
     }
 
-    private static void applyExportBindings(List<StructureIndexCache.StructureEntry> entries, StructureBindingData bindingData, LootTableItemResolver lootResolver, StructureBlacklistData blacklistData, StructureSpecialInfoData specialInfoData) {
+    private static void applyExportBindings(List<StructureIndexCache.StructureEntry> entries, StructureBindingData bindingData, LootTableItemResolver lootResolver, ExportSessionContext exportContext, StructureBlacklistData blacklistData, StructureSpecialInfoData specialInfoData) {
         if (entries == null || bindingData == null) {
             return;
         }
@@ -283,8 +295,13 @@ public final class StructureIndexExporter {
             LinkedHashSet<String> allMobEntityIds = new LinkedHashSet<>(entry.allMobEntityIds != null ? entry.allMobEntityIds : List.of());
             List<String> exportedMobIds = bindingData.getExportStructureToMobs().get(structureIdString);
             if (exportedMobIds != null) {
-                allMobEntityIds.addAll(exportedMobIds);
+                for (String mobId : exportedMobIds) {
+                    if (exportContext.isMobEntityId(mobId)) {
+                        allMobEntityIds.add(mobId);
+                    }
+                }
             }
+            allMobEntityIds.removeIf(entityId -> !exportContext.isMobEntityId(entityId));
             if (blacklistData != null) {
                 allMobEntityIds.removeIf(entityId -> blacklistData.isEntityBlocked(structureIdString, entityId));
             }
@@ -682,6 +699,9 @@ public final class StructureIndexExporter {
         if (binding.lootTableId != null && !binding.lootTableId.isBlank() && blacklistData.isLootTableBlocked(structureId, binding.lootTableId)) {
             binding.lootTableId = "";
         }
+        if (binding.lootTableIds != null) {
+            binding.lootTableIds.removeIf(tableId -> tableId == null || tableId.isBlank() || blacklistData.isLootTableBlocked(structureId, tableId));
+        }
         if (binding.lootTables != null) {
             binding.lootTables.removeIf(detail -> detail == null || blacklistData.isLootTableBlocked(structureId, detail.lootTableId));
         }
@@ -717,21 +737,64 @@ public final class StructureIndexExporter {
                 && blacklistData.isContainerBlocked(structureId.toString(), binding.blockId);
     }
 
+    // 完整合并同方块绑定的全部战利品表（lootTableId、lootTableIds、lootTables），确保多表容器全部掉落物均进入物品反查索引。
     private static void mergeResolvedLootItems(StructureIndexCache.LootBinding binding, LootTableItemResolver lootResolver) {
         if (binding == null || lootResolver == null) {
             return;
         }
         LinkedHashSet<String> itemIds = new LinkedHashSet<>(binding.storedItemIds);
         mergeSnapshotItemIds(itemIds, binding.storedItemStacks);
+        LinkedHashSet<String> tableIds = new LinkedHashSet<>();
         if (binding.lootTableId != null && !binding.lootTableId.isBlank()) {
-            if (binding.lootTables.isEmpty()) {
-                StructureIndexCache.LootTableDetail detail = buildLootTableDetail(binding.lootTableId, lootResolver);
-                if (detail != null) {
-                    binding.lootTables.add(detail);
+            tableIds.add(binding.lootTableId);
+        }
+        if (binding.lootTableIds != null) {
+            for (String id : binding.lootTableIds) {
+                if (id != null && !id.isBlank()) {
+                    tableIds.add(id);
                 }
             }
-            itemIds.addAll(lootResolver.resolveLootItems(ResourceLocation.tryParse(binding.lootTableId)));
         }
+        LinkedHashMap<String, StructureIndexCache.LootTableDetail> detailsById = new LinkedHashMap<>();
+        if (binding.lootTables != null) {
+            for (StructureIndexCache.LootTableDetail detail : binding.lootTables) {
+                if (detail == null || detail.lootTableId == null || detail.lootTableId.isBlank()) {
+                    continue;
+                }
+                tableIds.add(detail.lootTableId);
+                StructureIndexCache.LootTableDetail existing = detailsById.get(detail.lootTableId);
+                if (existing == null || detail.entries.size() > existing.entries.size()) {
+                    detailsById.put(detail.lootTableId, detail);
+                }
+            }
+        }
+        for (String tableId : tableIds) {
+            StructureIndexCache.LootTableDetail detail = detailsById.get(tableId);
+            if (detail == null || detail.entries.isEmpty()) {
+                StructureIndexCache.LootTableDetail resolved = buildLootTableDetail(tableId, lootResolver);
+                if (resolved != null && (detail == null || resolved.entries.size() >= detail.entries.size())) {
+                    detail = resolved;
+                    detailsById.put(tableId, detail);
+                }
+            }
+            boolean addedFromDetail = false;
+            if (detail != null && detail.entries != null) {
+                for (StructureIndexCache.LootItemEntry entry : detail.entries) {
+                    if (entry != null && entry.itemId != null && !entry.itemId.isBlank()) {
+                        itemIds.add(entry.itemId);
+                        addedFromDetail = true;
+                    }
+                }
+            }
+            if (!addedFromDetail) {
+                itemIds.addAll(lootResolver.resolveLootItems(ResourceLocation.tryParse(tableId)));
+            }
+        }
+        if (tableIds.isEmpty() && binding.itemIds != null) {
+            itemIds.addAll(binding.itemIds);
+        }
+        binding.lootTableIds = new ArrayList<>(tableIds);
+        binding.lootTables = new ArrayList<>(detailsById.values());
         binding.itemIds = new ArrayList<>(itemIds);
     }
 
@@ -1092,11 +1155,11 @@ public final class StructureIndexExporter {
         }
     }
 
-    private static void collectTemplatesFromPool(ResourceManager resourceManager, ResourceLocation poolId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
+    private static void collectTemplatesFromPool(ExportSessionContext exportContext, ResourceLocation poolId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
         if (!visitedPools.add(poolId.toString())) {
             return;
         }
-        JsonObject poolJson = readJson(resourceManager, toPoolJsonLocation(poolId));
+        JsonObject poolJson = exportContext.readPoolJson(poolId);
         if (poolJson == null) {
             return;
         }
@@ -1111,18 +1174,18 @@ public final class StructureIndexExporter {
             JsonObject weighted = element.getAsJsonObject();
             JsonObject poolElement = getObject(weighted, "element");
             if (poolElement != null) {
-                collectTemplatesFromPoolElement(resourceManager, poolElement, templateIds, visitedPools, scannedTemplates);
+                collectTemplatesFromPoolElement(exportContext, poolElement, templateIds, visitedPools, scannedTemplates);
             }
         }
     }
 
-    private static void collectTemplatesFromPoolElement(ResourceManager resourceManager, JsonObject element, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
+    private static void collectTemplatesFromPoolElement(ExportSessionContext exportContext, JsonObject element, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
         String elementType = getString(element, "element_type");
         if ("minecraft:single_pool_element".equals(elementType) || "minecraft:legacy_single_pool_element".equals(elementType)) {
             ResourceLocation location = getResourceLocation(element, "location");
             if (location != null && !"minecraft:empty".equals(location.toString())) {
                 templateIds.add(location.toString());
-                collectChildPoolsFromTemplate(resourceManager, location, templateIds, visitedPools, scannedTemplates);
+                collectChildPoolsFromTemplate(exportContext, location, templateIds, visitedPools, scannedTemplates);
             }
             return;
         }
@@ -1133,70 +1196,31 @@ public final class StructureIndexExporter {
             }
             for (JsonElement child : children) {
                 if (child.isJsonObject()) {
-                    collectTemplatesFromPoolElement(resourceManager, child.getAsJsonObject(), templateIds, visitedPools, scannedTemplates);
+                    collectTemplatesFromPoolElement(exportContext, child.getAsJsonObject(), templateIds, visitedPools, scannedTemplates);
                 }
             }
             return;
         }
         ResourceLocation projectionPool = getResourceLocation(element, "pool");
         if (projectionPool != null) {
-            collectTemplatesFromPool(resourceManager, projectionPool, templateIds, visitedPools, scannedTemplates);
+            collectTemplatesFromPool(exportContext, projectionPool, templateIds, visitedPools, scannedTemplates);
         }
     }
 
-    private static void collectChildPoolsFromTemplate(ResourceManager resourceManager, ResourceLocation templateId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
+    private static void collectChildPoolsFromTemplate(ExportSessionContext exportContext, ResourceLocation templateId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
         if (templateId == null || !scannedTemplates.add(templateId.toString())) {
             return;
         }
-        CompoundTag root = readTemplateRoot(resourceManager, templateId);
-        if (root == null) {
+        TemplateScanResult scanned = exportContext.scanTemplate(templateId);
+        if (scanned == null || scanned.childPools.isEmpty()) {
             return;
         }
-        List<String> palette = readTemplatePalette(root);
-        ListTag blocks = root.getList("blocks", Tag.TAG_COMPOUND);
-        for (int index = 0; index < blocks.size(); index++) {
-            CompoundTag block = blocks.getCompound(index);
-            int stateIndex = block.getInt("state");
-            String blockId = stateIndex >= 0 && stateIndex < palette.size() ? palette.get(stateIndex) : "";
-            if (!"minecraft:jigsaw".equals(blockId) || !block.contains("nbt", Tag.TAG_COMPOUND)) {
-                continue;
-            }
-            ResourceLocation childPool = getNbtResourceLocation(block.getCompound("nbt"), "pool");
-            if (childPool != null) {
-                collectTemplatesFromPool(resourceManager, childPool, templateIds, visitedPools, scannedTemplates);
-            }
+        for (ResourceLocation childPool : scanned.childPools) {
+            collectTemplatesFromPool(exportContext, childPool, templateIds, visitedPools, scannedTemplates);
         }
     }
 
-    private static TemplateScanResult scanTemplate(ResourceManager resourceManager, ResourceLocation templateId) {
-        if (templateId == null) {
-            return null;
-        }
-        CompoundTag root = readTemplateRoot(resourceManager, templateId);
-        if (root == null) {
-            return null;
-        }
-
-        return parseTemplate(templateId, root);
-    }
-
-    private static CompoundTag readTemplateRoot(ResourceManager resourceManager, ResourceLocation templateId) {
-        Optional<Resource> resource = resourceManager.getResource(toTemplateLocation(templateId));
-        if (resource.isEmpty()) {
-            resource = resourceManager.getResource(toLegacyTemplateLocation(templateId));
-        }
-        if (resource.isEmpty()) {
-            return null;
-        }
-        try (InputStream inputStream = resource.get().open()) {
-            return NbtIo.readCompressed(inputStream, NbtAccounter.unlimitedHeap());
-        } catch (Exception exception) {
-            JeiStructures.LOGGER.warn("Failed to read structure template: {}", templateId, exception);
-            return null;
-        }
-    }
-
-    private static TemplateScanResult parseTemplate(ResourceLocation templateId, CompoundTag root) {
+    private static TemplateScanResult parseTemplate(ResourceLocation templateId, CompoundTag root, ExportSessionContext exportContext) {
         TemplateScanResult result = new TemplateScanResult();
         List<String> palette = readTemplatePalette(root);
 
@@ -1210,7 +1234,13 @@ public final class StructureIndexExporter {
             if (blockId.isEmpty() || blockEntity == null) {
                 continue;
             }
-            addSpawner(templateId, blockId, blockEntity, result);
+            if ("minecraft:jigsaw".equals(blockId)) {
+                ResourceLocation childPool = getNbtResourceLocation(blockEntity, "pool");
+                if (childPool != null) {
+                    result.childPools.add(childPool);
+                }
+            }
+            addSpawner(templateId, blockId, blockEntity, result, exportContext);
             addLootBinding(templateId, blockId, blockEntity, result);
         }
 
@@ -1222,12 +1252,25 @@ public final class StructureIndexExporter {
             }
             CompoundTag entityNbt = entityEntry.getCompound("nbt");
             String entityId = entityNbt.getString("id");
-            if (!entityId.isBlank()) {
+            if (!entityId.isBlank() && exportContext.isMobEntityId(entityId)) {
                 result.directEntities.add(entityId);
             }
         }
 
         return result;
+    }
+
+    private static StructureIndexCache.LootBinding copyLootBinding(StructureIndexCache.LootBinding source) {
+        StructureIndexCache.LootBinding copy = new StructureIndexCache.LootBinding();
+        copy.templateId = source.templateId;
+        copy.blockId = source.blockId;
+        copy.lootTableId = source.lootTableId;
+        copy.storedItemIds = new ArrayList<>(source.storedItemIds);
+        copy.storedItemStacks = copyItemStackSnapshots(source.storedItemStacks);
+        copy.itemIds = new ArrayList<>(source.itemIds);
+        copy.lootTableIds = new ArrayList<>(source.lootTableIds);
+        copy.lootTables = new ArrayList<>(source.lootTables);
+        return copy;
     }
 
     private static void addSpecialDisplayBlock(String blockId, TemplateScanResult result) {
@@ -1244,12 +1287,12 @@ public final class StructureIndexExporter {
         }
     }
 
-    private static void addSpawner(ResourceLocation templateId, String blockId, CompoundTag blockEntity, TemplateScanResult result) {
+    private static void addSpawner(ResourceLocation templateId, String blockId, CompoundTag blockEntity, TemplateScanResult result, ExportSessionContext exportContext) {
         if (!"minecraft:spawner".equals(blockId)) {
             return;
         }
         String entityId = findSpawnerEntity(blockEntity);
-        if (entityId.isBlank()) {
+        if (entityId.isBlank() || !exportContext.isMobEntityId(entityId)) {
             return;
         }
         StructureIndexCache.SpawnerEntry spawnerEntry = new StructureIndexCache.SpawnerEntry();
@@ -1397,7 +1440,152 @@ public final class StructureIndexExporter {
         return value.isBlank() ? null : ResourceLocation.tryParse(value);
     }
 
+    // 单次导出会话内复用模板解析结果、模板池 JSON 与实体生物判定，兼顾性能与精确过滤非生物装饰实体。
+    private static final class ExportSessionContext {
+        private static final Set<String> KNOWN_NON_MOB_ENTITIES = Set.of(
+                "minecraft:player",
+                "minecraft:armor_stand",
+                "minecraft:item_frame",
+                "minecraft:glow_item_frame",
+                "minecraft:painting",
+                "minecraft:item",
+                "minecraft:end_crystal",
+                "minecraft:area_effect_cloud",
+                "minecraft:minecart",
+                "minecraft:chest_minecart",
+                "minecraft:hopper_minecart",
+                "minecraft:furnace_minecart",
+                "minecraft:tnt_minecart",
+                "minecraft:command_block_minecart",
+                "minecraft:spawner_minecart",
+                "minecraft:boat",
+                "minecraft:chest_boat",
+                "minecraft:leash_knot",
+                "minecraft:marker",
+                "minecraft:interaction",
+                "minecraft:block_display",
+                "minecraft:item_display",
+                "minecraft:text_display",
+                "minecraft:falling_block",
+                "minecraft:tnt",
+                "minecraft:experience_orb",
+                "minecraft:experience_bottle",
+                "minecraft:eye_of_ender",
+                "minecraft:firework_rocket",
+                "minecraft:lightning_bolt",
+                "minecraft:evoker_fangs",
+                "minecraft:arrow",
+                "minecraft:spectral_arrow",
+                "minecraft:trident",
+                "minecraft:potion",
+                "minecraft:snowball",
+                "minecraft:egg",
+                "minecraft:ender_pearl",
+                "minecraft:llama_spit",
+                "minecraft:shulker_bullet",
+                "minecraft:wither_skull",
+                "minecraft:fireball",
+                "minecraft:small_fireball",
+                "minecraft:dragon_fireball",
+                "minecraft:wind_charge",
+                "minecraft:breeze_wind_charge",
+                "minecraft:fishing_bobber",
+                "minecraft:ominous_item_spawner"
+        );
+
+        private final ResourceManager resourceManager;
+        private final ServerLevel probeLevel;
+        private final Map<ResourceLocation, Optional<JsonObject>> poolJsonCache = new HashMap<>();
+        private final Map<ResourceLocation, Optional<TemplateScanResult>> templateCache = new HashMap<>();
+        private final Map<String, Boolean> mobEntityCache = new HashMap<>();
+
+        private ExportSessionContext(ResourceManager resourceManager, ServerLevel probeLevel) {
+            this.resourceManager = resourceManager;
+            this.probeLevel = probeLevel;
+        }
+
+        private JsonObject readPoolJson(ResourceLocation poolId) {
+            if (poolId == null) {
+                return null;
+            }
+            return poolJsonCache.computeIfAbsent(poolId, id -> Optional.ofNullable(readJson(resourceManager, toPoolJsonLocation(id)))).orElse(null);
+        }
+
+        private TemplateScanResult scanTemplate(ResourceLocation templateId) {
+            if (templateId == null) {
+                return null;
+            }
+            return templateCache.computeIfAbsent(templateId, id -> {
+                CompoundTag root = readTemplateRoot(resourceManager, id);
+                if (root == null) {
+                    return Optional.empty();
+                }
+                return Optional.of(parseTemplate(id, root, this));
+            }).orElse(null);
+        }
+
+        private boolean isMobEntityId(String entityId) {
+            if (entityId == null || entityId.isBlank()) {
+                return false;
+            }
+            Boolean cached = mobEntityCache.get(entityId);
+            if (cached != null) {
+                return cached;
+            }
+            boolean result = evaluateMobEntityId(entityId);
+            mobEntityCache.put(entityId, result);
+            return result;
+        }
+
+        private boolean evaluateMobEntityId(String entityId) {
+            if (KNOWN_NON_MOB_ENTITIES.contains(entityId)) {
+                return false;
+            }
+            ResourceLocation key = ResourceLocation.tryParse(entityId);
+            if (key == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(key)) {
+                return false;
+            }
+            EntityType<?> entityType = BuiltInRegistries.ENTITY_TYPE.get(key);
+            if (entityType == null) {
+                return false;
+            }
+            if (entityType.getCategory() != MobCategory.MISC) {
+                return true;
+            }
+            if (SpawnEggItem.byId(entityType) != null) {
+                return true;
+            }
+            if (probeLevel == null) {
+                return false;
+            }
+            try {
+                Entity sample = entityType.create(probeLevel);
+                return sample instanceof LivingEntity && !(sample instanceof ArmorStand) && !(sample instanceof Player);
+            } catch (Throwable throwable) {
+                JeiStructures.LOGGER.debug("Failed to probe entity type {} for mob classification: {}", entityId, throwable.toString());
+                return false;
+            }
+        }
+
+        private static CompoundTag readTemplateRoot(ResourceManager resourceManager, ResourceLocation templateId) {
+            Optional<Resource> resource = resourceManager.getResource(toTemplateLocation(templateId));
+            if (resource.isEmpty()) {
+                resource = resourceManager.getResource(toLegacyTemplateLocation(templateId));
+            }
+            if (resource.isEmpty()) {
+                return null;
+            }
+            try (InputStream inputStream = resource.get().open()) {
+                return NbtIo.readCompressed(inputStream, NbtAccounter.unlimitedHeap());
+            } catch (Exception exception) {
+                JeiStructures.LOGGER.warn("Failed to read structure template: {}", templateId, exception);
+                return null;
+            }
+        }
+    }
+
     private static final class TemplateScanResult {
+        private final LinkedHashSet<ResourceLocation> childPools = new LinkedHashSet<>();
         private final LinkedHashSet<String> directEntities = new LinkedHashSet<>();
         private final LinkedHashSet<String> specialDisplayBlocks = new LinkedHashSet<>();
         private final List<StructureIndexCache.SpawnerEntry> spawners = new ArrayList<>();

@@ -26,6 +26,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
@@ -47,8 +48,10 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.ticks.LevelChunkTicks;
@@ -79,6 +82,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -107,6 +111,7 @@ public final class DebugStructureSimulateCaptureManager {
     private static final int MAX_PROBES_PER_NORMAL_TRIGGER_TYPE = 2;
     private static final int MIN_TICKS_BEFORE_EARLY_STOP = 4;
     private static final int EARLY_STOP_TAIL_TICKS = 2;
+    private static final long PLACE_TICK_BUDGET_NANOS = 40_000_000L;
 
     // 已知不含刷怪/Boss唤醒逻辑的原版方块实体，探针巡游时可跳过以提速。
     private static final Set<String> PASSIVE_VANILLA_BLOCK_ENTITIES = Set.of(
@@ -152,6 +157,40 @@ public final class DebugStructureSimulateCaptureManager {
             "minecraft:piston",
             "minecraft:end_gateway",
             "minecraft:end_portal"
+    );
+
+    // 刷怪笼/机关方块中不应计入生物清单的非生物实体 ID。
+    private static final Set<String> NON_MOB_SPAWNER_ENTITIES = Set.of(
+            "minecraft:player",
+            "minecraft:armor_stand",
+            "minecraft:item_frame",
+            "minecraft:glow_item_frame",
+            "minecraft:painting",
+            "minecraft:item",
+            "minecraft:end_crystal",
+            "minecraft:area_effect_cloud",
+            "minecraft:minecart",
+            "minecraft:chest_minecart",
+            "minecraft:hopper_minecart",
+            "minecraft:furnace_minecart",
+            "minecraft:tnt_minecart",
+            "minecraft:command_block_minecart",
+            "minecraft:spawner_minecart",
+            "minecraft:boat",
+            "minecraft:chest_boat",
+            "minecraft:falling_block",
+            "minecraft:tnt",
+            "minecraft:experience_orb",
+            "minecraft:firework_rocket",
+            "minecraft:lightning_bolt",
+            "minecraft:evoker_fangs",
+            "minecraft:arrow",
+            "minecraft:spectral_arrow",
+            "minecraft:trident",
+            "minecraft:potion",
+            "minecraft:snowball",
+            "minecraft:egg",
+            "minecraft:ender_pearl"
     );
 
     // 明显不含延迟刷怪逻辑的纯装饰方块路径关键词，过滤模组装饰方块触发的无意义计划刻。
@@ -321,6 +360,7 @@ public final class DebugStructureSimulateCaptureManager {
         private ChunkPos previousPlayerHoldChunk;
         private boolean frozeTicks;
         private boolean playerInProbeSurvival;
+        private boolean recordingJoinedEntities;
 
         private Phase currentPhase = Phase.START_DIMENSION;
         private ResourceKey<Level> currentDimensionKey;
@@ -784,32 +824,65 @@ public final class DebugStructureSimulateCaptureManager {
             BoundingBox box = currentAttempt.activeBox;
             boolean isSimulatedPlacement = currentAttempt.source != PlanSource.REAL_FALLBACK;
 
-            if (isSimulatedPlacement) {
-                boolean keepArena = currentAttempt.source == PlanSource.ARENA_DIRECT;
-                arenaPool.prepareAndSnapshotChunks(level, currentAttempt.ticketChunks, keepArena);
-                // 放置前清空范围内旧实体（半径 24 格，大于扫描外扩半径 16 格），避免试验场边缘游荡野怪混入结果。
-                arenaPool.discardNonPlayerEntities(level, box, 24);
-                // 先注册 StructureStart 与区块引用，确保放置期与唤醒期的 StructureManager 查询生效。
-                registerStructureInChunks(level, currentAttempt.target.structure(), start, currentAttempt.placeChunks);
-                placeStructureSafely(level, start, currentAttempt.placeChunks, currentAttempt.currentRoll);
+            if (!currentAttempt.placementPrepared) {
+                currentAttempt.placementPrepared = true;
+                if (isSimulatedPlacement) {
+                    boolean keepArena = currentAttempt.source == PlanSource.ARENA_DIRECT;
+                    // 模拟放置允许垂直方向整柱扫描，兼容埋藏宝藏/雪屋/丛林神庙/沉船在 postProcess 期沿高度图垂向重定位的行为。
+                    BoundingBox fullColumnBox = new BoundingBox(
+                            box.minX(),
+                            level.getMinBuildHeight(),
+                            box.minZ(),
+                            box.maxX(),
+                            level.getMaxBuildHeight() - 1,
+                            box.maxZ()
+                    );
+                    currentAttempt.scanBox = fullColumnBox;
+                    arenaPool.prepareAndSnapshotChunks(level, currentAttempt.ticketChunks, keepArena);
+                    // 记录放置前既有方块实体坐标，防止整柱扫描混入原有地下洞穴/废弃矿井容器。
+                    currentAttempt.preExistingBlockEntities = collectExistingBlockEntityPositions(level, currentAttempt.placeChunks);
+                    // 放置前清空整柱范围内旧实体（水平半径 24 格），避免试验场地下与边缘游荡野怪混入结果。
+                    arenaPool.discardNonPlayerEntities(level, fullColumnBox, 24);
+                    // 为已达 FULL 状态的区块补齐 WORLD_SURFACE_WG 与 OCEAN_FLOOR_WG，防止埋藏宝藏/雪屋/丛林神庙/沉船判定高度失败。
+                    ensureWorldgenHeightmaps(level, currentAttempt.ticketChunks);
+                    // 先注册 StructureStart 与区块引用，确保放置期与唤醒期的 StructureManager 查询生效。
+                    registerStructureInChunks(level, currentAttempt.target.structure(), start, currentAttempt.placeChunks);
+                    currentAttempt.placeChunkCursor = 0;
+                    currentAttempt.placeRandom = RandomSource.create(level.getSeed() ^ ((long) currentAttempt.currentRoll * 0x517CC1B727220A95L) ^ start.getChunkPos().toLong());
+                } else {
+                    currentAttempt.scanBox = box;
+                    currentAttempt.preExistingBlockEntities = Set.of();
+                }
+                // 清场完毕后才开启 EntityJoinLevelEvent 采集，彻底阻断 LOAD_CHUNKS 期周边原生生物串入当前结构。
+                recordingJoinedEntities = true;
             }
+
+            // 分帧放置超大结构的多个区块，避免单 tick 阻塞过久触发专用服务端 Watchdog。
+            if (isSimulatedPlacement && currentAttempt.placeChunkCursor < currentAttempt.placeChunks.size()) {
+                placeStructureSlice(level, start, currentAttempt.placeChunks, currentAttempt.placeRandom);
+                if (currentAttempt.placeChunkCursor < currentAttempt.placeChunks.size()) {
+                    return false;
+                }
+            }
+
+            // 模拟放置后基于更新后的片段包围盒与新增方块实体修正有效高度框，确保玩家传送与唤醒窗口落在真实结构高度。
+            if (isSimulatedPlacement) {
+                box = resolvePostPlaceBoundingBox(level, start, box, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities);
+                currentAttempt.activeBox = box;
+            }
+            BoundingBox scanBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : box;
 
             // 传送玩家至结构中心附近，确保后续区块实体与玩家邻近判定有效。
             BlockPos centerPos = resolveSafePos(level, box.getCenter());
             teleportPlayerTo(level, centerPos);
 
             // 初次扫描：读取容器战利品表、存储物品、刷怪笼 NBT 实体以及放置期直接刷出的活体。
-            scanBlockEntities(level, box, currentAttempt.placeChunks, currentAttempt.aggregate);
-            DebugStructureCaptureScanning.captureLivingEntities(
-                    new DebugStructureCaptureScanning.ServerLevelContext(level, entity -> entity instanceof Player p && p.getUUID().equals(playerId)),
-                    box.inflatedBy(8),
-                    currentAttempt.aggregate.mobIds,
-                    false
-            );
+            scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.aggregate);
+            captureAttemptLivingEntities(level, scanBox, isSimulatedPlacement ? 8 : 0);
             currentAttempt.mobsBeforeWake = new HashSet<>(currentAttempt.aggregate.mobIds);
 
             // 构建智能唤醒探针点列表（按 6 格聚类覆盖自定义方块实体、计划刻方块与特殊触发实体）。
-            List<ProbePoint> probePoints = collectProbePoints(level, box, currentAttempt.placeChunks);
+            List<ProbePoint> probePoints = collectProbePoints(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities);
             currentAttempt.probePoints = probePoints;
             currentAttempt.probeIndex = 0;
             currentAttempt.probeTicksRemaining = 0;
@@ -818,7 +891,7 @@ public final class DebugStructureSimulateCaptureManager {
             currentAttempt.probeEarlyStopTriggered = false;
 
             if (wakeProbeTicks > 0 && !probePoints.isEmpty()) {
-                beginWakeProbeWindow(level, box);
+                beginWakeProbeWindow(level, isSimulatedPlacement ? scanBox : box);
                 enterPhase(Phase.WAKE_PROBE);
                 return false;
             }
@@ -828,20 +901,16 @@ public final class DebugStructureSimulateCaptureManager {
 
         private boolean tickWakeProbe() {
             ServerLevel level = currentAttempt.level;
-            BoundingBox box = currentAttempt.activeBox;
+            BoundingBox scanBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : currentAttempt.activeBox;
+            boolean isSimulatedPlacement = currentAttempt.source != PlanSource.REAL_FALLBACK;
 
             // 先检查当前探针点是否推进完毕。
             if (currentAttempt.probeTicksRemaining <= 0) {
                 if (currentAttempt.probeIndex >= currentAttempt.probePoints.size()) {
                     endWakeProbeWindow();
                     // 唤醒后补扫一次战利品与生物，捕获延迟机关刷出的新宝箱与 Boss。
-                    scanBlockEntities(level, box, currentAttempt.placeChunks, currentAttempt.aggregate);
-                    DebugStructureCaptureScanning.captureLivingEntities(
-                            new DebugStructureCaptureScanning.ServerLevelContext(level, entity -> entity instanceof Player p && p.getUUID().equals(playerId)),
-                            box.inflatedBy(16),
-                            currentAttempt.aggregate.mobIds,
-                            false
-                    );
+                    scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.aggregate);
+                    captureAttemptLivingEntities(level, scanBox, isSimulatedPlacement ? 16 : 0);
                     recordWakeDiscoveries();
                     enterPhase(Phase.CLEANUP_AND_WRITE);
                     return false;
@@ -858,13 +927,8 @@ public final class DebugStructureSimulateCaptureManager {
             }
 
             maintainProbePlayerVitals();
-            // 每 tick 同步抓取当前结构外扩 16 格内新出现的非自然活体生物。
-            DebugStructureCaptureScanning.captureLivingEntities(
-                    new DebugStructureCaptureScanning.ServerLevelContext(level, entity -> entity instanceof Player p && p.getUUID().equals(playerId)),
-                    box.inflatedBy(16),
-                    currentAttempt.aggregate.mobIds,
-                    false
-            );
+            // 每 tick 同步抓取当前结构范围内新出现的非自然活体生物。
+            captureAttemptLivingEntities(level, scanBox, isSimulatedPlacement ? 16 : 0);
             currentAttempt.probeTicksRemaining--;
             currentAttempt.probeElapsedTicks++;
             // 普适早停：若源刷怪方块实体或计划刻方块在触发后已自毁消失，多留 2 tick 确认收尾即可切换下一点。
@@ -885,13 +949,15 @@ public final class DebugStructureSimulateCaptureManager {
         }
 
         private boolean tickCleanupAndWrite() throws Exception {
+            recordingJoinedEntities = false;
             endWakeProbeWindow();
             ServerLevel level = currentAttempt.level;
             boolean isSimulatedPlacement = currentAttempt.source != PlanSource.REAL_FALLBACK;
             boolean evictSnapshots = currentAttempt.source != PlanSource.ARENA_DIRECT;
 
             if (isSimulatedPlacement) {
-                arenaPool.restoreChunks(level, currentAttempt.ticketChunks, currentAttempt.activeBox, evictSnapshots);
+                BoundingBox cleanupBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : currentAttempt.activeBox;
+                arenaPool.restoreChunks(level, currentAttempt.ticketChunks, cleanupBox, evictSnapshots);
             }
 
             // 如果配置了多轮 Roll 且属于试验场模拟，则用新种子再模拟一次合并去重。
@@ -967,14 +1033,46 @@ public final class DebugStructureSimulateCaptureManager {
             }
         }
 
-        private void placeStructureSafely(ServerLevel level, StructureStart start, List<ChunkPos> placeChunks, int roll) {
+        // 从已加载区块的运行期高度图镜像刷新世界生成期高度图（WORLD_SURFACE_WG / OCEAN_FLOOR_WG），确保原版依赖 *_WG 的结构可正常落块。
+        private static void ensureWorldgenHeightmaps(ServerLevel level, List<ChunkPos> chunks) {
+            if (level == null || chunks == null || chunks.isEmpty()) {
+                return;
+            }
+            for (ChunkPos chunkPos : chunks) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+                if (chunk == null) {
+                    continue;
+                }
+                EnumSet<Heightmap.Types> missing = EnumSet.noneOf(Heightmap.Types.class);
+                if (chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE)) {
+                    chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE).getRawData().clone());
+                } else {
+                    missing.add(Heightmap.Types.WORLD_SURFACE_WG);
+                }
+                if (chunk.hasPrimedHeightmap(Heightmap.Types.OCEAN_FLOOR)) {
+                    chunk.setHeightmap(Heightmap.Types.OCEAN_FLOOR_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR).getRawData().clone());
+                } else {
+                    missing.add(Heightmap.Types.OCEAN_FLOOR_WG);
+                }
+                if (!missing.isEmpty()) {
+                    Heightmap.primeHeightmaps(chunk, missing);
+                }
+            }
+        }
+
+        private void placeStructureSlice(ServerLevel level, StructureStart start, List<ChunkPos> placeChunks, RandomSource random) {
             ChunkGenerator generator = level.getChunkSource().getGenerator();
-            RandomSource random = RandomSource.create(level.getSeed() ^ ((long) roll * 0x517CC1B727220A95L) ^ start.getChunkPos().toLong());
             int minY = level.getMinBuildHeight();
             int maxY = level.getMaxBuildHeight() - 1;
+            long deadline = System.nanoTime() + PLACE_TICK_BUDGET_NANOS;
+            int placedInTick = 0;
             DebugCaptureTickFreeze.setPlacingSimulatedStructure(true);
             try {
-                for (ChunkPos chunkPos : placeChunks) {
+                while (currentAttempt.placeChunkCursor < placeChunks.size()) {
+                    if (placedInTick > 0 && System.nanoTime() >= deadline) {
+                        break;
+                    }
+                    ChunkPos chunkPos = placeChunks.get(currentAttempt.placeChunkCursor++);
                     BoundingBox chunkBounds = new BoundingBox(
                             chunkPos.getMinBlockX(),
                             minY,
@@ -993,15 +1091,20 @@ public final class DebugStructureSimulateCaptureManager {
                                 throwable.toString()
                         );
                     }
+                    placedInTick++;
+                    DebugCaptureStallWatchdog.markProgress();
                 }
             } finally {
                 DebugCaptureTickFreeze.setPlacingSimulatedStructure(false);
             }
         }
 
-        private void scanBlockEntities(ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks, StructureAggregate aggregate) {
+        private void scanBlockEntities(ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks, Set<BlockPos> preExistingBlockEntities, StructureAggregate aggregate) {
             List<BlockPos> positions = DebugStructureCaptureScanning.collectLootPositions(level, box, placeChunks);
             for (BlockPos pos : positions) {
+                if (preExistingBlockEntities != null && preExistingBlockEntities.contains(pos)) {
+                    continue;
+                }
                 BlockEntity blockEntity = level.getBlockEntity(pos);
                 if (blockEntity == null) {
                     continue;
@@ -1172,12 +1275,12 @@ public final class DebugStructureSimulateCaptureManager {
                 return;
             }
             ResourceLocation rl = ResourceLocation.tryParse(rawId.trim());
-            if (rl != null && BuiltInRegistries.ENTITY_TYPE.containsKey(rl) && !"minecraft:player".equals(rl.toString())) {
+            if (rl != null && BuiltInRegistries.ENTITY_TYPE.containsKey(rl) && !NON_MOB_SPAWNER_ENTITIES.contains(rl.toString())) {
                 mobIds.add(rl.toString());
             }
         }
 
-        private List<ProbePoint> collectProbePoints(ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks) {
+        private List<ProbePoint> collectProbePoints(ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks, Set<BlockPos> preExistingBlockEntities) {
             List<ProbePoint> highPriorityTriggers = new ArrayList<>();
             List<ProbePoint> normalTriggers = new ArrayList<>();
 
@@ -1211,7 +1314,7 @@ public final class DebugStructureSimulateCaptureManager {
                 for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
                     BlockPos pos = entry.getKey();
                     BlockEntity be = entry.getValue();
-                    if (pos == null || be == null || !box.isInside(pos)) {
+                    if (pos == null || be == null || !box.isInside(pos) || (preExistingBlockEntities != null && preExistingBlockEntities.contains(pos))) {
                         continue;
                     }
                     ResourceLocation typeId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
@@ -1358,8 +1461,121 @@ public final class DebugStructureSimulateCaptureManager {
             }
         }
 
+        private void captureAttemptLivingEntities(ServerLevel level, BoundingBox baseBox, int horizontalInflate) {
+            boolean isFallback = currentAttempt.source == PlanSource.REAL_FALLBACK;
+            BoundingBox queryBox = horizontalInflate > 0 ? inflateHorizontal(baseBox, horizontalInflate) : baseBox;
+            StructureStart activeStart = currentAttempt.activeStart;
+            DebugStructureCaptureScanning.captureLivingEntities(
+                    new DebugStructureCaptureScanning.ServerLevelContext(level, entity -> entity instanceof Player p && p.getUUID().equals(playerId)),
+                    queryBox,
+                    currentAttempt.aggregate.mobIds,
+                    false,
+                    isFallback ? entity -> isInsideAnyPiece(activeStart, entity.blockPosition()) : null
+            );
+        }
+
+        private static BoundingBox inflateHorizontal(BoundingBox box, int margin) {
+            return new BoundingBox(
+                    box.minX() - margin,
+                    box.minY(),
+                    box.minZ() - margin,
+                    box.maxX() + margin,
+                    box.maxY(),
+                    box.maxZ() + margin
+            );
+        }
+
+        // REAL_FALLBACK 在真实世界中直接扫描，严格校验实体落在目标结构任一片段包围盒内，防止相邻异模组结构串怪。
+        private static boolean isInsideAnyPiece(StructureStart start, BlockPos pos) {
+            if (start == null || pos == null) {
+                return false;
+            }
+            for (StructurePiece piece : start.getPieces()) {
+                if (piece != null && piece.getBoundingBox().isInside(pos)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static Set<BlockPos> collectExistingBlockEntityPositions(ServerLevel level, List<ChunkPos> placeChunks) {
+            Set<BlockPos> existing = new HashSet<>();
+            for (ChunkPos chunkPos : placeChunks) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockPos pos : chunk.getBlockEntities().keySet()) {
+                    if (pos != null) {
+                        existing.add(pos.immutable());
+                    }
+                }
+            }
+            return existing;
+        }
+
+        // 综合放置后的片段包围盒与新增方块实体坐标修正有效 Y 范围，解决埋藏宝藏/雪屋/丛林神庙/沉船放置期垂直移位问题。
+        private static BoundingBox resolvePostPlaceBoundingBox(ServerLevel level, StructureStart start, BoundingBox fallbackBox, List<ChunkPos> placeChunks, Set<BlockPos> preExistingBlockEntities) {
+            int minX = Integer.MAX_VALUE;
+            int minY = Integer.MAX_VALUE;
+            int minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            int maxZ = Integer.MIN_VALUE;
+            if (start != null) {
+                for (StructurePiece piece : start.getPieces()) {
+                    if (piece == null) {
+                        continue;
+                    }
+                    BoundingBox pb = piece.getBoundingBox();
+                    minX = Math.min(minX, pb.minX());
+                    minY = Math.min(minY, pb.minY());
+                    minZ = Math.min(minZ, pb.minZ());
+                    maxX = Math.max(maxX, pb.maxX());
+                    maxY = Math.max(maxY, pb.maxY());
+                    maxZ = Math.max(maxZ, pb.maxZ());
+                }
+            }
+            if (minX == Integer.MAX_VALUE) {
+                minX = fallbackBox.minX();
+                minY = fallbackBox.minY();
+                minZ = fallbackBox.minZ();
+                maxX = fallbackBox.maxX();
+                maxY = fallbackBox.maxY();
+                maxZ = fallbackBox.maxZ();
+            }
+            boolean foundNewBe = false;
+            int beMinY = Integer.MAX_VALUE;
+            int beMaxY = Integer.MIN_VALUE;
+            for (ChunkPos chunkPos : placeChunks) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockPos pos : chunk.getBlockEntities().keySet()) {
+                    if (pos == null || (preExistingBlockEntities != null && preExistingBlockEntities.contains(pos))) {
+                        continue;
+                    }
+                    if (pos.getX() >= minX && pos.getX() <= maxX && pos.getZ() >= minZ && pos.getZ() <= maxZ) {
+                        foundNewBe = true;
+                        beMinY = Math.min(beMinY, pos.getY());
+                        beMaxY = Math.max(beMaxY, pos.getY());
+                    }
+                }
+            }
+            if (foundNewBe) {
+                minY = Math.min(minY, beMinY);
+                maxY = Math.max(maxY, beMaxY);
+                if (beMaxY < fallbackBox.minY() || beMinY > fallbackBox.maxY()) {
+                    minY = beMinY;
+                    maxY = beMaxY;
+                }
+            }
+            return new BoundingBox(minX, minY, minZ, maxX, maxY, maxZ);
+        }
+
         private void recordJoinedEntity(Entity entity, Level level) {
-            if (currentAttempt == null || !(entity instanceof LivingEntity livingEntity) || entity instanceof Player) {
+            if (!recordingJoinedEntities || currentAttempt == null || !(entity instanceof LivingEntity livingEntity) || entity instanceof Player || entity instanceof ArmorStand) {
                 return;
             }
             if (StructureCaptureEntityFilter.isNaturalSpawn(livingEntity)) {
@@ -1368,9 +1584,16 @@ public final class DebugStructureSimulateCaptureManager {
             if (level != currentAttempt.level || currentAttempt.activeBox == null) {
                 return;
             }
-            BoundingBox inflated = currentAttempt.activeBox.inflatedBy(16);
-            if (!inflated.isInside(entity.blockPosition())) {
-                return;
+            if (currentAttempt.source == PlanSource.REAL_FALLBACK) {
+                if (!isInsideAnyPiece(currentAttempt.activeStart, entity.blockPosition())) {
+                    return;
+                }
+            } else {
+                BoundingBox scanBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : currentAttempt.activeBox;
+                BoundingBox inflated = inflateHorizontal(scanBox, 16);
+                if (!inflated.isInside(entity.blockPosition())) {
+                    return;
+                }
             }
             ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(livingEntity.getType());
             if (entityId != null) {
@@ -1634,6 +1857,7 @@ public final class DebugStructureSimulateCaptureManager {
         }
 
         private void cleanupSession() {
+            recordingJoinedEntities = false;
             if (cleanedUp) {
                 return;
             }
@@ -1875,6 +2099,11 @@ public final class DebugStructureSimulateCaptureManager {
         private List<ChunkPos> ticketChunks;
         private boolean chunkLoadStarted;
         private long chunkLoadStartMillis;
+        private boolean placementPrepared;
+        private int placeChunkCursor;
+        private RandomSource placeRandom;
+        private BoundingBox scanBox;
+        private Set<BlockPos> preExistingBlockEntities = Set.of();
         private Set<String> mobsBeforeWake = Set.of();
         private final LinkedHashSet<String> wakeNewlyDiscovered = new LinkedHashSet<>();
         private List<ProbePoint> probePoints = List.of();
@@ -1903,6 +2132,11 @@ public final class DebugStructureSimulateCaptureManager {
             this.placeChunks = nextPlaceChunks;
             this.ticketChunks = nextTicketChunks;
             this.chunkLoadStarted = false;
+            this.placementPrepared = false;
+            this.placeChunkCursor = 0;
+            this.placeRandom = null;
+            this.scanBox = null;
+            this.preExistingBlockEntities = Set.of();
             this.probePoints = List.of();
             this.probeIndex = 0;
             this.probeTicksRemaining = 0;

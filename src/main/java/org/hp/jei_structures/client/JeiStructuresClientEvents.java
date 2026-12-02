@@ -5,6 +5,7 @@ import net.minecraft.client.KeyMapping;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import org.hp.jei_structures.JeiStructures;
 
@@ -24,5 +25,10 @@ public final class JeiStructuresClientEvents {
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         CurrentStructureClientState.handleClientTick();
+    }
+
+    @SubscribeEvent
+    public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        CurrentStructureClientState.reset();
     }
 }

@@ -1,11 +1,16 @@
 package org.hp.jei_structures.mixin;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -76,6 +81,40 @@ public abstract class ServerLevelTickFreezeMixin {
     @Inject(method = "onBlockStateChange", at = @At("HEAD"), cancellable = true, remap = false)
     private void jei_structures$skipSimulatedPoiUpdate(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo callbackInfo) {
         if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    // 采集冻结期间静默坐标音效广播，避免高速落块与刷怪打爆客户端 OpenAL 声道池。
+    @Inject(
+            method = "playSeededSound(Lnet/minecraft/world/entity/player/Player;DDDLnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",
+            at = @At("HEAD"),
+            cancellable = true,
+            remap = false
+    )
+    private void jei_structures$muteCaptureCoordinateSound(@Nullable Player player, double x, double y, double z, Holder<SoundEvent> sound, SoundSource category, float volume, float pitch, long seed, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isFrozenOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    // 采集冻结期间静默实体音效广播，避免客户端声道溢出警告刷屏。
+    @Inject(
+            method = "playSeededSound(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",
+            at = @At("HEAD"),
+            cancellable = true,
+            remap = false
+    )
+    private void jei_structures$muteCaptureEntitySound(@Nullable Player player, Entity entity, Holder<SoundEvent> sound, SoundSource category, float volume, float pitch, long seed, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isFrozenOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    // 采集冻结期间静默世界事件广播（方块破坏粒子与音效等），减轻客户端无用同步负载。
+    @Inject(method = "levelEvent", at = @At("HEAD"), cancellable = true, remap = false)
+    private void jei_structures$muteCaptureLevelEvent(@Nullable Player player, int type, BlockPos pos, int data, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isFrozenOnServerThread()) {
             callbackInfo.cancel();
         }
     }
