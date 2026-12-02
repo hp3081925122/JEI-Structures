@@ -85,8 +85,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
 
     @Override
     public void drawWidget(GuiGraphics guiGraphics, double mouseX, double mouseY) {
-        DebugRenderTiming.frame(recipe, contentSlots.size());
-        long widgetStart = DebugRenderTiming.start();
         StructureRecipeCategory.drawPanel(guiGraphics, 0, 0, width, height);
         scrollbarBackground.draw(guiGraphics, scrollbarArea);
         scrollbarMarker.draw(guiGraphics, getScrollbarMarkerArea());
@@ -97,15 +95,10 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         poseStack.pushPose();
         int scrollPixels = getScrollPixels();
         poseStack.translate(0.0D, -scrollPixels, 0.0D);
-        long contentsStart = DebugRenderTiming.start();
         StructureRecipeCategory.drawScrollableContents(recipe, guiGraphics, 0, 0, scrollPixels, scrollPixels + height);
-        DebugRenderTiming.end(DebugRenderTiming.Section.CONTENTS, contentsStart);
-        long slotsStart = DebugRenderTiming.start();
         drawSlots(guiGraphics, scrollPixels, scrollPixels + height);
-        DebugRenderTiming.end(DebugRenderTiming.Section.SLOTS, slotsStart);
         poseStack.popPose();
         guiGraphics.disableScissor();
-        DebugRenderTiming.end(DebugRenderTiming.Section.WIDGET, widgetStart);
     }
 
     @Override
@@ -113,7 +106,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         if (!isMouseOverContent(mouseX, mouseY)) {
             return;
         }
-        long tooltipStart = DebugRenderTiming.start();
         double adjustedMouseY = mouseY + getScrollPixels();
         for (IRecipeSlotDrawable slot : contentSlots) {
             if (slot.isMouseOver(mouseX, adjustedMouseY)) {
@@ -121,7 +113,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
                 break;
             }
         }
-        DebugRenderTiming.end(DebugRenderTiming.Section.TOOLTIP, tooltipStart);
     }
 
     @Override
@@ -195,16 +186,8 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         }
     }
 
-    private boolean isMouseOverWidget(double mouseX, double mouseY) {
-        return mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height;
-    }
-
     private boolean isMouseOverContent(double mouseX, double mouseY) {
         return contentsArea.contains(mouseX, mouseY);
-    }
-
-    private boolean isMouseOverScrollbar(double mouseX, double mouseY) {
-        return scrollbarArea.contains(mouseX, mouseY);
     }
 
     private int getVisibleAmount() {
@@ -250,9 +233,5 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
             return;
         }
         scrollOffsetY = Mth.clamp((float) (relativeY / (double) totalSpace), 0.0F, 1.0F);
-    }
-
-    private int getScrollbarWidth() {
-        return SCROLLBAR_EXTRA_WIDTH;
     }
 }

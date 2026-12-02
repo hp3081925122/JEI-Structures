@@ -29,6 +29,14 @@ public final class CurrentStructureTracker {
     private CurrentStructureTracker() {
     }
 
+    // 退出或切换存档时清理玩家与结构缓存引用，避免旧服务端实例常驻内存。
+    public static void resetOnServerStopped() {
+        LAST_SENT_STRUCTURE.clear();
+        cachedStructures = List.of();
+        cachedSource = null;
+        tickCounter = 0;
+    }
+
     public static void tick(MinecraftServer server) {
         if (server == null) {
             return;

@@ -6,14 +6,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
-import org.hp.jei_structures.data.LootTableItemResolver;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,27 +49,6 @@ public final class DebugStructureCaptureScanning {
         return new MobSampleResult(sampled, Math.max(after - before, 0), after);
     }
 
-    public static LootBlockResult readLootBlock(BlockState state, BlockEntity blockEntity, LootTableItemResolver lootResolver) {
-        if (state == null || blockEntity == null) {
-            return null;
-        }
-        ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        if (blockId == null) {
-            return null;
-        }
-        var nbt = blockEntity.saveWithId(blockEntity.getLevel().registryAccess());
-        String lootTableId = readLootTable(nbt);
-        if (lootTableId.isBlank()) {
-            return null;
-        }
-        LinkedHashSet<String> items = new LinkedHashSet<>();
-        ResourceLocation lootId = ResourceLocation.tryParse(lootTableId);
-        if (lootId != null && lootResolver != null) {
-            items.addAll(lootResolver.resolveLootItems(lootId));
-        }
-        return new LootBlockResult(blockId.toString(), lootTableId, Set.copyOf(items));
-    }
-
     public static List<BlockPos> collectLootPositions(net.minecraft.server.level.ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks) {
         if (level == null || box == null || placeChunks == null || placeChunks.isEmpty()) {
             return List.of();
@@ -91,19 +67,52 @@ public final class DebugStructureCaptureScanning {
     }
 
     public static String readLootTable(net.minecraft.nbt.CompoundTag nbt) {
-        if (nbt.contains("LootTable", net.minecraft.nbt.Tag.TAG_STRING)) {
-            return nbt.getString("LootTable");
+        List<String> lootTables = readLootTables(nbt);
+        return lootTables.isEmpty() ? "" : lootTables.getFirst();
+    }
+
+    // 兼容原版箱子/刷怪笼/试炼刷怪笼/宝库及常见模组方块实体的战利品表字段读取。
+    public static List<String> readLootTables(net.minecraft.nbt.CompoundTag nbt) {
+        if (nbt == null) {
+            return List.of();
         }
-        if (nbt.contains("loot_table", net.minecraft.nbt.Tag.TAG_STRING)) {
-            return nbt.getString("loot_table");
+        java.util.LinkedHashSet<String> result = new java.util.LinkedHashSet<>();
+        addLootTableIfPresent(result, nbt, "LootTable");
+        addLootTableIfPresent(result, nbt, "loot_table");
+        if (nbt.contains("config", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            net.minecraft.nbt.CompoundTag config = nbt.getCompound("config");
+            addLootTableIfPresent(result, config, "loot_table");
         }
-        return "";
+        readTrialSpawnerConfigLootTables(result, nbt, "normal_config");
+        readTrialSpawnerConfigLootTables(result, nbt, "ominous_config");
+        return result.isEmpty() ? List.of() : List.copyOf(result);
+    }
+
+    private static void readTrialSpawnerConfigLootTables(Set<String> target, net.minecraft.nbt.CompoundTag nbt, String configKey) {
+        if (!nbt.contains(configKey, net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            return;
+        }
+        net.minecraft.nbt.CompoundTag config = nbt.getCompound(configKey);
+        if (config.contains("loot_tables_to_eject", net.minecraft.nbt.Tag.TAG_LIST)) {
+            net.minecraft.nbt.ListTag list = config.getList("loot_tables_to_eject", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                net.minecraft.nbt.CompoundTag entry = list.getCompound(i);
+                addLootTableIfPresent(target, entry, "data");
+            }
+        }
+        addLootTableIfPresent(target, config, "items_to_drop_when_ominous");
+    }
+
+    private static void addLootTableIfPresent(Set<String> target, net.minecraft.nbt.CompoundTag tag, String key) {
+        if (tag != null && tag.contains(key, net.minecraft.nbt.Tag.TAG_STRING)) {
+            String value = tag.getString(key).trim();
+            if (!value.isBlank()) {
+                target.add(value);
+            }
+        }
     }
 
     public record MobSampleResult(int sampledLivingCount, int newMobCount, int totalMobCount) {
-    }
-
-    public record LootBlockResult(String blockId, String lootTableId, Set<String> items) {
     }
 
     public record ServerLevelContext(net.minecraft.server.level.ServerLevel level, java.util.function.Predicate<LivingEntity> playerPredicate) {

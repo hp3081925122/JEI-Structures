@@ -13,10 +13,6 @@ public final class StructureBindingPaths {
         return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("bindings");
     }
 
-    public static Path getReportsRoot() {
-        return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("reports");
-    }
-
     public static Path getExportsRoot() {
         return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("exports");
     }
@@ -37,7 +33,8 @@ public final class StructureBindingPaths {
         return getBindingsRoot().resolve("loot_to_structures");
     }
 
-    public static Path getReportRunRoot(String runId) {
-        return getReportsRoot().resolve(runId);
+    // 采集结果直接写入 exports 目录，方便自动合并导出最终结构索引成品。
+    public static Path getExportRunRoot(String runId) {
+        return getExportsRoot().resolve(runId);
     }
 }

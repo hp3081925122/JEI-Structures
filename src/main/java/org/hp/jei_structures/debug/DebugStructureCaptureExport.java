@@ -82,25 +82,6 @@ public final class DebugStructureCaptureExport {
         );
     }
 
-    public static BlockPos parseOrigin(String origin) {
-        if (origin == null || origin.isBlank()) {
-            return BlockPos.ZERO;
-        }
-        String[] parts = origin.split(",", 3);
-        if (parts.length != 3) {
-            return BlockPos.ZERO;
-        }
-        try {
-            return new BlockPos(
-                    Integer.parseInt(parts[0].trim()),
-                    Integer.parseInt(parts[1].trim()),
-                    Integer.parseInt(parts[2].trim())
-            );
-        } catch (NumberFormatException exception) {
-            return BlockPos.ZERO;
-        }
-    }
-
     public static Path buildStructureFilePath(Path root, ResourceLocation structureId) {
         return root
                 .resolve(structureId.getNamespace())

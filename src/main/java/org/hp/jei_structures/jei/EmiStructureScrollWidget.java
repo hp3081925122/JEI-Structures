@@ -22,9 +22,11 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     private static final int MIN_SCROLL_MARKER_HEIGHT = 14;
     private static final int SLOT_SIZE = 18;
 
+    private final EmiStructureRecipe emiRecipe;
     private final StructureRecipe recipe;
     private final List<StructureRecipe.SlotDisplay> slots;
     private final List<StructureRecipeCategory.SlotPlacement> placements;
+    private final SlotWidget[] cachedItemSlots;
     private final int x;
     private final int y;
     private final int width;
@@ -39,9 +41,11 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     private int scrollbarGrabOffset;
 
     public EmiStructureScrollWidget(EmiStructureRecipe emiRecipe, int x, int y, int width, int height) {
+        this.emiRecipe = emiRecipe;
         this.recipe = emiRecipe.getStructureRecipe();
         this.slots = collectSlots(recipe);
         this.placements = StructureRecipeCategory.getSlotPlacements(recipe);
+        this.cachedItemSlots = new SlotWidget[Math.min(this.slots.size(), this.placements.size())];
         this.x = x;
         this.y = y;
         this.width = width;
@@ -78,7 +82,14 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
                 screenX + contentX + contentWidth - StructureRecipeCategory.getScrollbarWidth(),
                 screenY + contentY + contentViewportHeight - 1
         );
-        StructureRecipeCategory.drawScrollableContents(recipe, guiGraphics, contentX, contentY - scrollOffset);
+        StructureRecipeCategory.drawScrollableContents(
+                recipe,
+                guiGraphics,
+                contentX,
+                contentY - scrollOffset,
+                contentY,
+                contentY + contentViewportHeight
+        );
         drawSlots(guiGraphics, mouseX, mouseY, delta);
         guiGraphics.disableScissor();
         drawScrollbar(guiGraphics);
@@ -91,11 +102,11 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
             return List.of();
         }
         StructureRecipe.SlotDisplay display = slots.get(index);
-        StructureRecipeCategory.SlotPlacement placement = placements.get(index);
-        int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
-        int slotY = y + contentTop + placement.y() - scrollOffset;
         if (display.kind() == StructureRecipe.SlotKind.ITEM && display.itemStack() != null && !display.itemStack().isEmpty()) {
-            return createItemSlot(display, slotX, slotY).getTooltip(mouseX, mouseY);
+            return getOrCreateItemSlot(index, display).getTooltip(mouseX, mouseY + scrollOffset);
+        }
+        if (display.kind() == StructureRecipe.SlotKind.BIOME && display.biome() != null) {
+            return toClientTooltip(BiomeIngredient.buildTooltipLines(display.biome(), recipe.getSlotTooltips(display.slotName())));
         }
         return toClientTooltip(recipe.getSlotTooltips(display.slotName()));
     }
@@ -118,10 +129,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         if (display.kind() != StructureRecipe.SlotKind.ITEM || display.itemStack() == null || display.itemStack().isEmpty()) {
             return false;
         }
-        StructureRecipeCategory.SlotPlacement placement = placements.get(index);
-        int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
-        int slotY = y + contentTop + placement.y() - scrollOffset;
-        return createItemSlot(display, slotX, slotY).mouseClicked(mouseX, mouseY, button);
+        return getOrCreateItemSlot(index, display).mouseClicked(mouseX, mouseY + scrollOffset, button);
     }
 
     @Override
@@ -152,28 +160,44 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     }
 
     private void drawSlots(GuiGraphics guiGraphics, int mouseX, int mouseY, float delta) {
-        int slotCount = Math.min(slots.size(), placements.size());
+        boolean pointerInContent = isOverContent(mouseX, mouseY);
+        int adjustedMouseX = pointerInContent ? mouseX : Integer.MIN_VALUE;
+        int adjustedMouseY = pointerInContent ? mouseY + scrollOffset : Integer.MIN_VALUE;
+        int slotCount = cachedItemSlots.length;
+        // 通过平移 PoseStack 复用缓存的物品槽组件，避免每帧重复构造 SlotWidget。
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0F, -scrollOffset, 0.0F);
         for (int index = 0; index < slotCount; index++) {
             StructureRecipe.SlotDisplay display = slots.get(index);
             StructureRecipeCategory.SlotPlacement placement = placements.get(index);
-            int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
-            int slotY = y + contentTop + placement.y() - scrollOffset;
-            if (!isSlotVisible(slotY)) {
+            int baseSlotX = x + StructureRecipeCategory.getContentX() + placement.x();
+            int baseSlotY = y + contentTop + placement.y();
+            if (!isSlotVisible(baseSlotY - scrollOffset)) {
                 continue;
             }
             if (display.kind() == StructureRecipe.SlotKind.ITEM && display.itemStack() != null && !display.itemStack().isEmpty()) {
-                createItemSlot(display, slotX, slotY).render(guiGraphics, mouseX, mouseY, delta);
+                getOrCreateItemSlot(index, display).render(guiGraphics, adjustedMouseX, adjustedMouseY, delta);
             } else if (display.kind() == StructureRecipe.SlotKind.BIOME && display.biome() != null) {
-                drawBiomeSlot(guiGraphics, display.biome(), slotX, slotY);
+                drawBiomeSlot(guiGraphics, display.biome(), baseSlotX, baseSlotY);
             }
         }
+        guiGraphics.pose().popPose();
     }
 
-    private SlotWidget createItemSlot(StructureRecipe.SlotDisplay display, int slotX, int slotY) {
+    private SlotWidget getOrCreateItemSlot(int index, StructureRecipe.SlotDisplay display) {
+        SlotWidget cached = cachedItemSlots[index];
+        if (cached != null) {
+            return cached;
+        }
+        StructureRecipeCategory.SlotPlacement placement = placements.get(index);
+        int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
+        int slotY = y + contentTop + placement.y();
         SlotWidget slot = new SlotWidget(EmiStack.of(display.itemStack()), slotX, slotY).drawBack(true);
         for (Component line : recipe.getSlotTooltips(display.slotName())) {
             slot.appendTooltip(line);
         }
+        slot.recipeContext(emiRecipe);
+        cachedItemSlots[index] = slot;
         return slot;
     }
 

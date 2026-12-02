@@ -99,6 +99,8 @@ public final class StructureIndexExporter {
 
         StructureIndexCache cache = new StructureIndexCache();
         cache.generatedAt = Instant.now().toString();
+        cache.hasCapturedData = !bindingData.getExportStructureToMobs().isEmpty()
+                || !bindingData.getExportStructureToLootBindings().isEmpty();
 
         LootTableItemResolver lootResolver = new LootTableItemResolver(resourceManager, itemRegistry, registryAccess, lootResolverLevel);
         List<StructureIndexCache.StructureEntry> entries = new ArrayList<>();

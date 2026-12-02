@@ -103,6 +103,14 @@ public final class DebugCaptureChunkTickets {
         CAPTURE_TICKET_COUNTS.clear();
     }
 
+    // 服务器停止时一并清空跨存档静态区块记录，避免旧存档同坐标区块残留跳过存盘。
+    public static void resetOnServerStopped() {
+        CAPTURED_CHUNKS.clear();
+        CAPTURE_TICKET_COUNTS.clear();
+        FEATURE_SKIPPED_CHUNKS.clear();
+        lastHasChunkDeniedLogMillis = 0L;
+    }
+
     public static boolean isCapturedChunk(ServerLevel level, ChunkPos chunkPos) {
         LongSet captured = CAPTURED_CHUNKS.get(level.dimension());
         return captured != null && captured.contains(chunkPos.toLong());
@@ -215,9 +223,7 @@ public final class DebugCaptureChunkTickets {
         if (requireChunk) {
             future.whenComplete((result, throwable) -> server.execute(() -> accessor.jei_structures$getDistanceManager().removeTicket(LOCATE_TICKET, chunkPos, ticketLevel, chunkPos)));
         }
-        long jeiDebugWaitStart = System.nanoTime();
         ChunkResult<ChunkAccess> result = awaitLocateFuture(future);
-        DebugLocateControl.recordChunkWait(System.nanoTime() - jeiDebugWaitStart);
         ChunkAccess chunk = result.orElse(null);
         if (chunk == null && requireChunk) {
             throw new IllegalStateException("Chunk not there when requested: " + result.getError());

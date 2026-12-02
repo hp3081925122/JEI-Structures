@@ -5,8 +5,6 @@ import net.minecraft.resources.ResourceLocation;
 
 public final class DebugStructureCaptureSupport {
 
-    public static final int MAX_SPEED_MULTIPLIER = 32;
-
     private DebugStructureCaptureSupport() {
     }
 
