@@ -3,11 +3,11 @@ package org.hp.jei_structures.data;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
-import java.util.ArrayList;
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class StructureIndexCache implements Serializable {
@@ -21,6 +21,7 @@ public final class StructureIndexCache implements Serializable {
 
     public int version = CURRENT_VERSION;
     public String generatedAt = "";
+    public boolean hasCapturedData = false;
     public List<StructureEntry> structures = new ArrayList<>();
     public Map<String, LootTableDetail> lootTableDetails = new LinkedHashMap<>();
 
@@ -43,15 +44,17 @@ public final class StructureIndexCache implements Serializable {
         return true;
     }
 
+    // 幂等压缩战利品表详情：兼容重复调用，保留已被引用的 lootTableDetails 并清空各绑定内的冗余对象。
     public void compactLootTables() {
+        Map<String, LootTableDetail> previousDetails = lootTableDetails != null ? lootTableDetails : Map.of();
         lootTableDetails = new LinkedHashMap<>();
         for (StructureEntry structure : structures) {
             if (structure == null) {
                 continue;
             }
-            compactLootTables(structure.containers);
-            compactLootTables(structure.suspiciousBlocks);
-            compactLootTables(structure.manualLootBindings);
+            compactLootTables(structure.containers, previousDetails);
+            compactLootTables(structure.suspiciousBlocks, previousDetails);
+            compactLootTables(structure.manualLootBindings, previousDetails);
         }
         version = CURRENT_VERSION;
     }
@@ -86,7 +89,7 @@ public final class StructureIndexCache implements Serializable {
         }
     }
 
-    private void compactLootTables(List<LootBinding> bindings) {
+    private void compactLootTables(List<LootBinding> bindings, Map<String, LootTableDetail> previousDetails) {
         if (bindings == null) {
             return;
         }
@@ -95,6 +98,15 @@ public final class StructureIndexCache implements Serializable {
                 continue;
             }
             LinkedHashSet<String> ids = new LinkedHashSet<>(binding.lootTableIds);
+            for (String id : ids) {
+                if (id == null || id.isBlank()) {
+                    continue;
+                }
+                LootTableDetail existing = previousDetails.get(id);
+                if (existing != null) {
+                    putPreferredLootTableDetail(existing);
+                }
+            }
             if (binding.lootTables != null) {
                 for (LootTableDetail detail : binding.lootTables) {
                     if (detail == null || detail.lootTableId == null || detail.lootTableId.isBlank()) {

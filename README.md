@@ -1,37 +1,31 @@
 # JEI Structures
 
-`/jei_structures export` 能搜集并提供一定信息，普通玩家用这个就行，但是无法搜集硬编码相关生物、战利品信息。
+只需一条指令 `/jei_structures capture` 即可一键搜集当前整合包中所有结构的生物（含延迟唤醒的 Boss）、容器战利品与硬编码掉落信息，并在完成后**自动导出成品索引** `config/jei_structures/structure_index.cache`，玩家**无需移动任何文件或制作数据包**即可直接在 JEI 中使用。
 
-`/jei_structures export` can collect and provide a certain amount of information. This is enough for normal players, but it cannot collect hardcoded mob and loot information.
+A single command `/jei_structures capture` collects structure mobs (including tick/proximity-triggered bosses), container loot, and hardcoded drops for your modpack, then **automatically exports the final index** to `config/jei_structures/structure_index.cache`. No manual file moving or datapack creation is required before using it in JEI.
 
-`/jei_structures debug_capture_quick` 几乎能搜寻所有生物、战利品信息，但是收集需要花费很长时间，使用方法请查看下面的项目介绍。
+## 结构信息采集用法 / Capture Usage
 
-`/jei_structures debug_capture_quick` can find almost all mob and loot information, but the collection process can take a long time. Please check the project introduction below for usage.
+`/jei_structures capture` 使用模拟结构放置与局部唤醒技术：在各维度复用小型试验场区块完成结构放置、战利品扫描与 Boss/机关唤醒探测，结束后自动合并并导出最终成品缓存文件。
 
-## debug_capture_quick 使用方法 / debug_capture_quick Usage
+`/jei_structures capture` uses simulated structure placement and local wake probing: it reuses a small arena per dimension to place structures, scan loot, and wake delayed bosses/spawners, then automatically merges and exports the final cache file.
 
-`/jei_structures debug_capture_quick` 是给整合包作者和开发者使用的高级收集指令。它会实际定位结构、传送到结构内部、加载结构区块，并采集结构中的生物、容器物品、战利品表和特殊方块信息。
+一键收集全部结构并自动导出成品（推荐，首次执行会弹出安全提示，再次输入即可开始）：
 
-`/jei_structures debug_capture_quick` is an advanced collection command for modpack authors and developers. It actually locates structures, teleports into them, loads their chunks, and captures mobs, container items, loot tables, and special block information.
-
-这个指令会先定位全部目标结构，然后一个一个传送过去采集信息。之所以需要这样做，是因为 Minecraft 原版和很多模组中存在大量硬编码逻辑，例如结构生成时直接生成生物、随机生成方块、或由方块在运行时调用战利品表。仅靠静态导出很难完整识别这些内容。
-
-This command first locates all target structures, then teleports to them one by one to collect information. This is necessary because vanilla Minecraft and many mods contain a lot of hardcoded logic, such as mobs spawned directly during structure generation, randomly generated blocks, or blocks calling loot tables at runtime. Static export alone cannot reliably detect all of this information.
-
-收集全部结构：
-
-Collect all structures:
+Collect all structures and auto-export the final index (recommended; enter twice to confirm the safety prompt):
 
 ```mcfunction
-/jei_structures debug_capture_quick all
+/jei_structures capture
 ```
+
+（等价于 `/jei_structures capture all` / equivalent to `/jei_structures capture all`）
 
 只收集某个模组的结构：
 
 Collect structures from one mod:
 
 ```mcfunction
-/jei_structures debug_capture_quick mod cataclysm
+/jei_structures capture mod cataclysm
 ```
 
 只收集某个结构：
@@ -39,7 +33,7 @@ Collect structures from one mod:
 Collect one structure:
 
 ```mcfunction
-/jei_structures debug_capture_quick structure minecraft:village_plains
+/jei_structures capture structure minecraft:village_plains
 ```
 
 只收集某个维度中的结构：
@@ -47,70 +41,60 @@ Collect one structure:
 Collect structures in one dimension:
 
 ```mcfunction
-/jei_structures debug_capture_quick dimension minecraft:overworld
+/jei_structures capture dimension minecraft:overworld
 ```
 
-继续收集剩余未完成的结构：
+继续收集剩余尚未采集的结构（支持断点续采）：
 
-Continue collecting remaining unfinished structures:
+Continue collecting remaining uncaptured structures:
 
 ```mcfunction
-/jei_structures debug_capture_quick remaining
+/jei_structures capture remaining
 ```
 
-查看当前收集状态：
+查看当前收集进度：
 
-Check current collection status:
+Check current capture progress:
 
 ```mcfunction
-/jei_structures debug_capture_quick status
+/jei_structures capture status
 ```
 
-停止当前收集任务：
+停止当前收集任务（停止后仍会自动导出已收集完成的数据）：
 
-Stop the current collection task:
+Stop the current capture task (collected results are still auto-exported):
 
 ```mcfunction
-/jei_structures debug_capture_quick stop
+/jei_structures capture stop
 ```
 
-## 收集完成后 / After Collection
+修改数据包（黑名单、特殊方块、特殊说明）或手动调整 `exports/` 后，不重新采集直接重新生成成品索引：
 
-1. 原始结果保存在 `config/jei_structures/reports/<批次ID>/`，这里的文件不会直接参与导出。
-
-   Raw results are saved in `config/jei_structures/reports/<run_id>/`. They are not used by export directly.
-
-2. 把整个批次文件夹复制到 `exports`：
-
-   Copy the whole run folder into `exports`:
-
-```text
-config/jei_structures/reports/<run_id>/  →  config/jei_structures/exports/<run_id>/
-```
-
-3. 再执行一次导出，并重启客户端：
-
-   Run export again, then restart the client:
+Rebuild the final index after editing datapacks (blacklists, special blocks/info) or `exports/` without re-capturing:
 
 ```mcfunction
 /jei_structures export
 ```
 
-导出会合并所有批次（自动去重），生成 JEI 读取的索引文件：
+（默认防呆机制：若当前尚未采集过结构信息，执行 `/jei_structures export` 会自动转为执行 `/jei_structures capture all`，可在配置 `redirectExportToCaptureWhenUncaptured` 中关闭；未采集时的进服聊天提示可在配置 `hintUncapturedOnLogin` 中关闭。）
 
-Export merges all runs (deduplicated) and generates the index file read by JEI:
+(Default safeguard: if no structure data has been captured yet, running `/jei_structures export` automatically switches to `/jei_structures capture all`, configurable via `redirectExportToCaptureWhenUncaptured`; the login reminder can be toggled via `hintUncapturedOnLogin`.)
+
+## 收集完成后 / After Collection
+
+采集完成或停止后，模组会自动把本次原始记录写入 `config/jei_structures/exports/<批次ID>/`，并自动合并所有批次生成 JEI 读取的最终成品索引文件：
+
+When capture finishes or stops, the mod automatically saves raw batch files under `config/jei_structures/exports/<run_id>/` and merges all batches into the final index file read by JEI:
 
 ```text
 config/jei_structures/structure_index.cache
 ```
 
-旧版 `structure_index.json` 不再被读取，升级后需要重新执行一次 export。
+- **普通玩家**：无需复制或移动任何文件即可直接查询，采集完成后 JEI 会自动热同步最新数据。
+- **整合包作者**：只需随整合包分发 `config/jei_structures/structure_index.cache` 这一个文件，玩家即可开箱即用，无需自己重新采集。
 
-The legacy `structure_index.json` is no longer read; run export again after upgrading.
-
-整合包作者只需随整合包分发这个文件，玩家不需要自己采集。
-
-Modpack authors only need to ship this file; players don't need to run the capture themselves.
+- **Normal players**: No file copying or moving needed; JEI automatically syncs the updated index at runtime once capture finishes.
+- **Modpack authors**: Simply ship `config/jei_structures/structure_index.cache` with your modpack so players do not need to run capture themselves.
 
 ## 数据包扩展 / Data Pack Extensions
 
@@ -119,7 +103,7 @@ Modpack authors only need to ship this file; players don't need to run the captu
 If you want some blocks inside structures to be displayed first as special blocks, add them to this tag:
 
 ```text
-data/jei_structures/tags/blocks/special_display_blocks.json
+data/jei_structures/tags/block/special_display_blocks.json
 ```
 
 示例：
@@ -190,22 +174,16 @@ If a structure contains this block, the JEI structure page will show "Special In
 
 Special information files support either a single object or an array of objects.
 
-Modpack authors can distribute this file with the modpack. Normal players usually only need this file and do not need to run `debug_capture_quick` themselves.
-
 ## 注意事项 / Notes
 
-`debug_capture_quick` 可能会花费很长时间，具体时间取决于整合包中的结构数量、维度数量、世界生成速度和电脑性能。
+建议在新建的测试世界或备份世界中执行 `/jei_structures capture`，不建议在重要游玩存档中直接运行。
 
-`debug_capture_quick` may take a long time, depending on the number of structures, number of dimensions, world generation speed, and computer performance.
+It is recommended to run `/jei_structures capture` in a separate test world or backup world rather than an important playthrough save.
 
-建议在测试世界或备份世界中执行，不建议在重要存档中直接运行。
+收集过程中玩家会被临时传送并加载试验场区块，完成后会自动恢复到原位置与原模式。
 
-It is recommended to run it in a test world or backup world, not directly in an important save.
+During collection, the player is temporarily teleported while arena chunks are processed, and restored to the original position and game mode afterwards.
 
-收集过程中玩家会被传送，区块会被加载，游戏可能出现明显卡顿。
+信息收集通常只需要执行一次。只有在模组列表、结构生成、数据包、配置或战利品表发生变化后，才需要重新执行 `/jei_structures capture`。
 
-During collection, the player will be teleported, chunks will be loaded, and the game may lag noticeably.
-
-信息收集通常只需要执行一次。只有在模组列表、结构生成、数据包、配置或战利品表发生变化后，才需要重新收集并重新导出。
-
-Information collection usually only needs to be done once. You only need to collect and export again after the mod list, structure generation, data packs, configs, or loot tables change.
+Information collection usually only needs to be done once. You only need to run `/jei_structures capture` again after changing mods, structure generation, datapacks, configs, or loot tables.
