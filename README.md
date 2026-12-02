@@ -1,211 +1,131 @@
 # JEI Structures
 
-`/jei_structures export` 能搜集并提供一定信息，普通玩家用这个就行，但是无法搜集硬编码相关生物、战利品信息。
+Browse every structure's **generation biomes & dimensions**, **mobs & bosses (with drops)**, **special blocks**, **stored container items**, and **block loot tables** (with relative weights, probabilities, roll counts, enchanted books, potions, and item components/NBT) directly inside JEI — with optional EMI support on 1.20.1 / 1.21.1.
 
-`/jei_structures export` can collect and provide a certain amount of information. This is enough for normal players, but it cannot collect hardcoded mob and loot information.
+## Highlights
 
-`/jei_structures debug_capture_quick` 几乎能搜寻所有生物、战利品信息，但是收集需要花费很长时间，使用方法请查看下面的项目介绍。
+- **One-Command Simulated Capture (`/jei_structures capture`)**: Reuses a compact simulated arena per dimension to place structures, scan containers/spawners/vaults, and run local wake probing to detect delayed or proximity-triggered bosses without exploring the entire world.
+- **Auto-Export & Zero-Restart Hot Sync**: Automatically exports the compressed index to `config/jei_structures/structure_index.cache` when capture finishes or stops, and hot-syncs directly into JEI without restarting the client.
+- **Reverse Lookup Everything**: Press `R` / `U` on any item, spawn egg, or biome icon in JEI to find every structure containing it.
+- **In-Game Structure HUD & Hotkey**: Displays a toast when entering a structure; press `K` (configurable) to jump straight to that structure's JEI page.
+- **Modpack Friendly**: Modpack authors only need to ship `config/jei_structures/structure_index.cache` so players get the full structure index out of the box.
+- **Datapack Workflow & Safeguards**: Players receive a clickable login hint (`hintUncapturedOnLogin`, no OP required) when a modpack has not been captured yet. `/jei_structures export` rebuilds the index live from datapacks (and redirects to `/jei_structures capture all` when uncaptured via `redirectExportToCaptureWhenUncaptured`, enabled by default).
 
-`/jei_structures debug_capture_quick` can find almost all mob and loot information, but the collection process can take a long time. Please check the project introduction below for usage.
+## Commands
 
-## debug_capture_quick 使用方法 / debug_capture_quick Usage
-
-`/jei_structures debug_capture_quick` 是给整合包作者和开发者使用的高级收集指令。它会实际定位结构、传送到结构内部、加载结构区块，并采集结构中的生物、容器物品、战利品表和特殊方块信息。
-
-`/jei_structures debug_capture_quick` is an advanced collection command for modpack authors and developers. It actually locates structures, teleports into them, loads their chunks, and captures mobs, container items, loot tables, and special block information.
-
-这个指令会先定位全部目标结构，然后一个一个传送过去采集信息。之所以需要这样做，是因为 Minecraft 原版和很多模组中存在大量硬编码逻辑，例如结构生成时直接生成生物、随机生成方块、或由方块在运行时调用战利品表。仅靠静态导出很难完整识别这些内容。
-
-This command first locates all target structures, then teleports to them one by one to collect information. This is necessary because vanilla Minecraft and many mods contain a lot of hardcoded logic, such as mobs spawned directly during structure generation, randomly generated blocks, or blocks calling loot tables at runtime. Static export alone cannot reliably detect all of this information.
-
-收集全部结构：
-
-Collect all structures:
+Collect all structures and auto-export the final index (enter twice to confirm the safety prompt):
 
 ```mcfunction
-/jei_structures debug_capture_quick all
+/jei_structures capture
 ```
 
-只收集某个模组的结构：
+(Equivalent to `/jei_structures capture all`)
 
-Collect structures from one mod:
+Targeted capture & management:
 
 ```mcfunction
-/jei_structures debug_capture_quick mod cataclysm
+/jei_structures capture mod <modid>
+/jei_structures capture structure <structure_id>
+/jei_structures capture dimension <dimension_id>
+/jei_structures capture remaining
+/jei_structures capture status
+/jei_structures capture stop
 ```
 
-只收集某个结构：
-
-Collect one structure:
-
-```mcfunction
-/jei_structures debug_capture_quick structure minecraft:village_plains
-```
-
-只收集某个维度中的结构：
-
-Collect structures in one dimension:
-
-```mcfunction
-/jei_structures debug_capture_quick dimension minecraft:overworld
-```
-
-继续收集剩余未完成的结构：
-
-Continue collecting remaining unfinished structures:
-
-```mcfunction
-/jei_structures debug_capture_quick remaining
-```
-
-查看当前收集状态：
-
-Check current collection status:
-
-```mcfunction
-/jei_structures debug_capture_quick status
-```
-
-停止当前收集任务：
-
-Stop the current collection task:
-
-```mcfunction
-/jei_structures debug_capture_quick stop
-```
-
-## 收集完成后 / After Collection
-
-1. 原始结果保存在 `config/jei_structures/reports/<批次ID>/`，这里的文件不会直接参与导出。
-
-   Raw results are saved in `config/jei_structures/reports/<run_id>/`. They are not used by export directly.
-
-2. 把整个批次文件夹复制到 `exports`：
-
-   Copy the whole run folder into `exports`:
-
-```text
-config/jei_structures/reports/<run_id>/  →  config/jei_structures/exports/<run_id>/
-```
-
-3. 再执行一次导出，并重启客户端：
-
-   Run export again, then restart the client:
+Rebuild the final index live after editing datapacks (loot tables, special blocks, special entity/block info) or `config/jei_structures/exports/`:
 
 ```mcfunction
 /jei_structures export
 ```
 
-导出会合并所有批次（自动去重），生成 JEI 读取的索引文件：
+## Output & Modpack Distribution
 
-Export merges all runs (deduplicated) and generates the index file read by JEI:
+Capture writes raw per-batch records under `config/jei_structures/exports/<run_id>/` and automatically merges all batches into:
 
 ```text
 config/jei_structures/structure_index.cache
 ```
 
-旧版 `structure_index.json` 不再被读取，升级后需要重新执行一次 export。
+- **Normal players**: No file copying or datapack editing needed — ready immediately in JEI (rejoin the world or restart if EMI does not immediately refresh).
+- **Modpack authors**: Ship `config/jei_structures/structure_index.cache` with your modpack so players do not need to run capture themselves.
 
-The legacy `structure_index.json` is no longer read; run export again after upgrading.
+## Datapack Extensions
 
-整合包作者只需随整合包分发这个文件，玩家不需要自己采集。
+- **Special Display Blocks Tag**:
+  - 1.20.1: `data/jei_structures/tags/blocks/special_display_blocks.json`
+  - 1.21.1+: `data/jei_structures/tags/block/special_display_blocks.json`
+- **Special Entity Info**: `data/<namespace>/structure_special_entities/<name>.json` (`{"entity_id": "...", "translation_key": "..."}`, single object or array)
+- **Special Block Info**: `data/<namespace>/structure_special_blocks/<name>.json` (`{"block_id": "...", "translation_key": "..."}`, single object or array)
 
-Modpack authors only need to ship this file; players don't need to run the capture themselves.
+## Notes
 
-## 数据包扩展 / Data Pack Extensions
+- Run `/jei_structures capture` in a separate test world (with cheats enabled) rather than an important survival save.
+- During capture, the player's position, game mode, invulnerability, and Peaceful difficulty (temporarily switched to Normal so bosses can spawn) are automatically restored when capture finishes or stops.
+- Capture only needs to be re-run when mods, structure generation, or worldgen configs change; datapack loot-table / special-info edits can be refreshed anytime with `/jei_structures export`.
 
-如果想让某些结构里的方块作为“特殊方块”优先显示，需要把方块加入这个 tag：
+---
 
-If you want some blocks inside structures to be displayed first as special blocks, add them to this tag:
+# JEI Structures（JEI 结构索引）
+
+直接在 JEI 中查询任意结构的**生成群系与维度**、**结构生物与 Boss（含掉落物）**、**特殊方块**、**容器内存储物品**以及**方块战利品表**（完整展示相对权重、随机概率、抽取次数、附魔书、药水与组件/NBT 数据）；1.20.1 与 1.21.1 版本同时提供可选 EMI 兼容。
+
+## 核心特性
+
+- **一条指令模拟采集（`/jei_structures capture`）**：在各维度复用小型模拟试验场完成结构放置、容器/刷怪笼/宝库扫描与局部唤醒探测，精准捕获延迟唤醒或靠近触发的 Boss，无需全图跑图。
+- **自动导出与不重启热同步**：采集完成或停止后自动生成压缩索引 `config/jei_structures/structure_index.cache`，无需移动文件、无需重启客户端即可在 JEI 中实时查看最新结果。
+- **全要素反查**：在 JEI 中对任意物品、刷怪蛋或群系图标按 `R` / `U`，即可反查所有关联结构。
+- **当前结构提示与快捷键**：进入结构时弹出提示，按 `K`（可自定义按键）一键打开当前结构的 JEI 索引页。
+- **开箱即用的整合包分发**：整合包作者只需随包附带 `config/jei_structures/structure_index.cache` 这一个文件，玩家即可直接使用，无需重复采集。
+- **数据包刷新与防呆设计**：当整合包尚未采集结构信息时，进服会自动发送带可点击指令的聊天提示（`hintUncapturedOnLogin`，默认开启、不限权限）；`/jei_structures export` 会结合最新数据包实时重解析战利品表并生成索引（未采集状态下默认自动切换为 `/jei_structures capture all`，可通过 `redirectExportToCaptureWhenUncaptured` 关闭）。
+
+## 常用指令
+
+一键收集全部结构并自动导出成品（首次执行会弹出安全确认提示，再次输入即可开始）：
+
+```mcfunction
+/jei_structures capture
+```
+
+（等价于 `/jei_structures capture all`）
+
+按需筛选与任务管理：
+
+```mcfunction
+/jei_structures capture mod <模组ID>
+/jei_structures capture structure <结构ID>
+/jei_structures capture dimension <维度ID>
+/jei_structures capture remaining
+/jei_structures capture status
+/jei_structures capture stop
+```
+
+修改数据包（战利品表、特殊方块、特殊说明）或手动调整 `config/jei_structures/exports/` 后，不重新采集直接实时刷新成品索引：
+
+```mcfunction
+/jei_structures export
+```
+
+## 输出产物与整合包分发
+
+采集原始批次保存在 `config/jei_structures/exports/<批次ID>/`，完成后自动合并所有批次导出到：
 
 ```text
-data/jei_structures/tags/blocks/special_display_blocks.json
+config/jei_structures/structure_index.cache
 ```
 
-示例：
+- **普通玩家**：无需复制或移动任何文件，导出后即可直接在 JEI 中查询（使用 EMI 且未即时刷新时，重进存档或重启客户端即可）。
+- **整合包作者**：只需随整合包分发 `config/jei_structures/structure_index.cache` 即可让玩家开箱即用。
 
-Example:
+## 数据包扩展
 
-```json
-{
-  "replace": false,
-  "values": [
-    "minecraft:spawner",
-    "minecraft:chest"
-  ]
-}
-```
+- **特殊方块展示标签**：
+  - 1.20.1：`data/jei_structures/tags/blocks/special_display_blocks.json`
+  - 1.21.1+：`data/jei_structures/tags/block/special_display_blocks.json`
+- **生物特殊说明**：`data/<namespace>/structure_special_entities/<name>.json`（`{"entity_id": "...", "translation_key": "..."}`，支持单个对象或对象数组）
+- **方块特殊说明**：`data/<namespace>/structure_special_blocks/<name>.json`（`{"block_id": "...", "translation_key": "..."}`，支持单个对象或对象数组）
 
-导出时，如果结构模板中包含这个 tag 里的方块，它们会进入 JEI 结构页的“特殊方块”区域。
+## 注意事项
 
-During export, if a structure template contains blocks from this tag, they will be shown in the "Special Blocks" section of the JEI structure page.
-
-如果想给某个生物绑定特殊介绍，可以在数据包中添加：
-
-If you want to bind special information to an entity, add:
-
-```text
-data/<namespace>/structure_special_entities/<file_name>.json
-```
-
-示例：
-
-Example:
-
-```json
-{
-  "entity_id": "minecraft:warden",
-  "translation_key": "jei_structures.special.minecraft.warden"
-}
-```
-
-如果某个结构中包含这个生物，JEI 结构页顶部会显示“特殊信息”，并在对应刷怪蛋 tooltip 中显示这个汉化键的内容。
-
-If a structure contains this entity, the JEI structure page will show "Special Information" at the top, and the translation text will be shown in the tooltip of the corresponding spawn egg.
-
-如果想给某个方块绑定特殊介绍，可以在数据包中添加：
-
-If you want to bind special information to a block, add:
-
-```text
-data/<namespace>/structure_special_blocks/<file_name>.json
-```
-
-示例：
-
-Example:
-
-```json
-{
-  "block_id": "minecraft:spawner",
-  "translation_key": "jei_structures.special.minecraft.spawner"
-}
-```
-
-如果某个结构中包含这个方块，JEI 结构页顶部会显示“特殊信息”，并在对应方块 tooltip 中显示这个汉化键的内容。
-
-If a structure contains this block, the JEI structure page will show "Special Information" at the top, and the translation text will be shown in the tooltip of the corresponding block.
-
-特殊介绍文件支持单个对象，也支持对象数组。
-
-Special information files support either a single object or an array of objects.
-
-Modpack authors can distribute this file with the modpack. Normal players usually only need this file and do not need to run `debug_capture_quick` themselves.
-
-## 注意事项 / Notes
-
-`debug_capture_quick` 可能会花费很长时间，具体时间取决于整合包中的结构数量、维度数量、世界生成速度和电脑性能。
-
-`debug_capture_quick` may take a long time, depending on the number of structures, number of dimensions, world generation speed, and computer performance.
-
-建议在测试世界或备份世界中执行，不建议在重要存档中直接运行。
-
-It is recommended to run it in a test world or backup world, not directly in an important save.
-
-收集过程中玩家会被传送，区块会被加载，游戏可能出现明显卡顿。
-
-During collection, the player will be teleported, chunks will be loaded, and the game may lag noticeably.
-
-信息收集通常只需要执行一次。只有在模组列表、结构生成、数据包、配置或战利品表发生变化后，才需要重新收集并重新导出。
-
-Information collection usually only needs to be done once. You only need to collect and export again after the mod list, structure generation, data packs, configs, or loot tables change.
+- 建议在单独新建的开启作弊测试存档中执行 `/jei_structures capture`，不建议在重要游玩存档中直接运行。
+- 采集过程中会自动临时传送并切换和平难度以确保 Boss 可生成，完成或停止后会自动恢复玩家原坐标、原游戏模式、无敌状态与原世界难度。
+- 仅在增删模组或改动结构生成配置后才需重新采集；修改数据包战利品表或特殊说明后直接执行 `/jei_structures export` 即可生效。

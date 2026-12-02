@@ -27,7 +27,6 @@ public abstract class ChunkGeneratorLocateCancelMixin {
     @Inject(method = "getStructureGeneratingAt", at = @At("HEAD"), cancellable = true, remap = false)
     private static void jei_structures$checkLocateCancelled(Set<Holder<Structure>> structureHoldersSet, LevelReader level, StructureManager structureManager, boolean skipKnownStructures, StructurePlacement placement, ChunkPos chunkPos, CallbackInfoReturnable<Pair<BlockPos, Holder<Structure>>> callbackInfo) {
         DebugLocateControl.checkCancelled();
-        DebugLocateControl.recordCandidate();
         if (!DebugLocateControl.isLocateThread() || skipKnownStructures || !(level instanceof ServerLevel serverLevel)) {
             return;
         }

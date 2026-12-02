@@ -2,8 +2,8 @@ package org.hp.jei_structures.debug;
 
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -26,17 +27,24 @@ import java.util.Set;
 
 public final class DebugStructureCaptureTargets {
 
-    private static final int DEFAULT_CAPTURE_ATTEMPTS = 1;
-
     private DebugStructureCaptureTargets() {
     }
 
     public static List<StructureTarget> buildTargets(MinecraftServer server, Identifier singleId, String namespace, Identifier dimensionId, boolean skipReported, String excludedNamespace, Identifier excludedDimensionId) {
+        Registry<Structure> structureRegistry = server.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         StructureIndexCache cache = StructureIndexCacheLoader.load();
+        if (needsInitialExportRefresh(server, structureRegistry, cache)) {
+            try {
+                org.hp.jei_structures.export.StructureIndexExporter.export(server);
+                cache = StructureIndexCacheLoader.load();
+            } catch (Exception exception) {
+                JeiStructures.LOGGER.error("Failed to build initial structure index before capture", exception);
+                return List.of();
+            }
+        }
         if (cache.structures == null || cache.structures.isEmpty()) {
             return List.of();
         }
-        Registry<Structure> structureRegistry = server.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         List<ResourceKey<Level>> orderedLevels = collectOrderedLevels(server);
         Comparator<ResourceKey<Level>> levelComparator = createLevelComparator(orderedLevels);
         List<StructureTarget> targets = new ArrayList<>();
@@ -78,7 +86,7 @@ public final class DebugStructureCaptureTargets {
                 );
                 continue;
             }
-            targets.add(new StructureTarget(entry, structureId, structure, DEFAULT_CAPTURE_ATTEMPTS, candidateLevels, candidateLevels.get(0)));
+            targets.add(new StructureTarget(entry, structureId, structure, candidateLevels, candidateLevels.get(0)));
         }
         targets.sort(Comparator
                 .comparing(StructureTarget::primaryLevel, levelComparator)
@@ -86,25 +94,56 @@ public final class DebugStructureCaptureTargets {
         return List.copyOf(targets);
     }
 
+    // 缓存为空或检测到新安装模组/数据包带来未入库的可读结构时，自动刷新基础静态索引。
+    private static boolean needsInitialExportRefresh(MinecraftServer server, Registry<Structure> structureRegistry, StructureIndexCache cache) {
+        if (cache == null || cache.structures == null || cache.structures.isEmpty()) {
+            return true;
+        }
+        Set<String> cachedIds = new HashSet<>(cache.structures.size());
+        for (StructureIndexCache.StructureEntry entry : cache.structures) {
+            if (entry != null && entry.structureId != null && !entry.structureId.isBlank()) {
+                cachedIds.add(entry.structureId);
+            }
+        }
+        var resourceManager = server.getResourceManager();
+        for (Identifier structureId : structureRegistry.keySet()) {
+            if (cachedIds.contains(structureId.toString())) {
+                continue;
+            }
+            Identifier jsonLoc = Identifier.fromNamespaceAndPath(
+                    structureId.getNamespace(),
+                    "worldgen/structure/" + structureId.getPath() + ".json"
+            );
+            if (resourceManager.getResource(jsonLoc).isPresent()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 只统计会被自动合并进成品索引的 exports 目录，避免旧版残留的本地 reports 目录误导 remaining 跳过未入库结构。
     private static Set<String> collectReportedStructureIds() {
         LinkedHashSet<String> structureIds = new LinkedHashSet<>();
-        Path reportsRoot = StructureBindingPaths.getReportsRoot();
-        if (!Files.isDirectory(reportsRoot)) {
-            return Set.of();
+        collectReportedStructureIdsFromRoot(StructureBindingPaths.getExportsRoot(), structureIds);
+        return Set.copyOf(structureIds);
+    }
+
+    private static void collectReportedStructureIdsFromRoot(Path root, Set<String> structureIds) {
+        if (root == null || !Files.isDirectory(root)) {
+            return;
         }
-        try (var paths = Files.walk(reportsRoot)) {
+        try (var paths = Files.walk(root)) {
             paths.filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().endsWith(".json"))
                     .forEach(path -> {
-                        String structureId = toReportedStructureId(reportsRoot, path);
+                        String structureId = toReportedStructureId(root, path);
                         if (structureId != null && !structureId.isBlank()) {
                             structureIds.add(structureId);
                         }
                     });
         } catch (Exception exception) {
-            JeiStructures.LOGGER.warn("Failed to scan datapack report directory: {}", reportsRoot, exception);
+            JeiStructures.LOGGER.warn("Failed to scan captured structure directory: {}", root, exception);
         }
-        return Set.copyOf(structureIds);
     }
 
     private static String toReportedStructureId(Path reportsRoot, Path file) {
@@ -194,6 +233,6 @@ public final class DebugStructureCaptureTargets {
                 .thenComparing(levelKey -> levelKey.identifier().toString(), String.CASE_INSENSITIVE_ORDER);
     }
 
-    public record StructureTarget(StructureIndexCache.StructureEntry entry, Identifier structureId, Structure structure, int attemptCount, List<ResourceKey<Level>> candidateLevels, ResourceKey<Level> primaryLevel) {
+    public record StructureTarget(StructureIndexCache.StructureEntry entry, Identifier structureId, Structure structure, List<ResourceKey<Level>> candidateLevels, ResourceKey<Level> primaryLevel) {
     }
 }

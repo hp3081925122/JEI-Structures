@@ -20,8 +20,9 @@ import net.minecraft.world.item.TooltipFlag;
 import org.hp.jei_structures.JeiStructures;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Set;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class BiomeIngredient implements IIngredientType<StructureBiomeIcon>, IIngredientHelper<StructureBiomeIcon>, IIngredientRenderer<StructureBiomeIcon> {
@@ -92,27 +93,42 @@ public final class BiomeIngredient implements IIngredientType<StructureBiomeIcon
     }
 
     @Override
-    @SuppressWarnings("removal")
+    @Deprecated(forRemoval = true)
     public List<Component> getTooltip(StructureBiomeIcon biome, TooltipFlag tooltipFlag) {
-        return List.of();
+        return buildTooltipLines(biome, tooltipFlag);
     }
 
     @Override
-    public void getTooltip(ITooltipBuilder tooltip, StructureBiomeIcon biome, Item.TooltipContext context, @Nullable Player player, TooltipFlag tooltipFlag) {
-        tooltip.add(getBiomeComponent(biome));
-        Identifier id = getIdentifier(biome);
+    public List<Component> getTooltip(StructureBiomeIcon biome, Item.TooltipContext tooltipContext, @Nullable Player player, TooltipFlag tooltipFlag) {
+        return buildTooltipLines(biome, tooltipFlag);
+    }
+
+    @Override
+    public void getTooltip(ITooltipBuilder tooltip, StructureBiomeIcon biome, Item.TooltipContext tooltipContext, @Nullable Player player, TooltipFlag tooltipFlag) {
+        for (Component line : buildTooltipLines(biome, tooltipFlag)) {
+            tooltip.add(line);
+        }
+    }
+
+    // 统一构建群系图标的完整提示（名称、群系 ID、维度、来源与高级提示），供 JEI 29.53 富文本提示与搜索文本共用。
+    public static List<Component> buildTooltipLines(StructureBiomeIcon biome, TooltipFlag tooltipFlag) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(getBiomeComponent(biome));
+        Identifier id = INSTANCE.getIdentifier(biome);
         if (id != null) {
-            tooltip.add(StructureTextHelper.component("jei_structures.tooltip.biome_id", id.toString()).withStyle(ChatFormatting.DARK_GRAY));
+            lines.add(StructureTextHelper.component("jei_structures.tooltip.biome_id", id.toString()).withStyle(ChatFormatting.DARK_GRAY));
         }
         if (biome != null && !biome.dimensionIds().isEmpty()) {
-            tooltip.add(StructureTextHelper.component("jei_structures.tooltip.biome_dimensions", StructureTextHelper.joinDimensionNames(biome.dimensionIds(), 6)));
+            lines.add(StructureTextHelper.component("jei_structures.tooltip.biome_dimensions", StructureTextHelper.joinDimensionNames(biome.dimensionIds(), 6)));
         }
         if (biome != null && !biome.sourceSelectors().isEmpty()) {
-            tooltip.add(StructureTextHelper.component("jei_structures.tooltip.biome_source", StructureTextHelper.joinRawValues(biome.sourceSelectors(), 4)).withStyle(ChatFormatting.GRAY));
+            lines.add(StructureTextHelper.component("jei_structures.tooltip.biome_source", StructureTextHelper.joinRawValues(biome.sourceSelectors(), 4)).withStyle(ChatFormatting.GRAY));
         }
-        if (id != null && Minecraft.getInstance().options.advancedItemTooltips) {
-            tooltip.add(Component.literal(id.toString()).withStyle(ChatFormatting.DARK_GRAY));
+        boolean advanced = (tooltipFlag != null && tooltipFlag.isAdvanced()) || Minecraft.getInstance().options.advancedItemTooltips;
+        if (id != null && advanced) {
+            lines.add(Component.literal(id.toString()).withStyle(ChatFormatting.DARK_GRAY));
         }
+        return List.copyOf(lines);
     }
 
     private static Component getBiomeComponent(StructureBiomeIcon biome) {

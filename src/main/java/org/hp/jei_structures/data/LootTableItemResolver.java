@@ -8,6 +8,7 @@ import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
@@ -17,6 +18,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
@@ -24,11 +26,9 @@ import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.core.registries.BuiltInRegistries;
 import org.hp.jei_structures.JeiStructures;
 
 import java.io.Reader;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -126,11 +126,30 @@ public final class LootTableItemResolver {
             JeiStructures.LOGGER.debug("Loot table resource was not found: {}", lootTableId);
             return detail;
         }
-        JsonArray pools = getArray(json, "pools");
+        appendLootTablePools(detail.entries, lootTableId, json, List.of(), List.of(), List.of(), "");
+        detail.entries.sort(Comparator
+                .comparing((StructureIndexCache.LootItemEntry entry) -> StructureText(entry.itemId), String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(entry -> entry.itemId, String.CASE_INSENSITIVE_ORDER));
+        return detail;
+    }
+
+    private void appendLootTablePools(
+            List<StructureIndexCache.LootItemEntry> output,
+            Identifier rootLootTableId,
+            JsonObject tableJson,
+            List<StructureIndexCache.LootTextEntry> inheritedChanceNotes,
+            List<StructureIndexCache.LootTextEntry> inheritedCountNotes,
+            List<JsonElement> inheritedFunctions,
+            String pathPrefix
+    ) {
+        JsonArray pools = getArray(tableJson, "pools");
         if (pools == null) {
-            return detail;
+            return;
         }
-        List<JsonElement> tableFunctions = getElements(json, "functions");
+        List<JsonElement> tableModifierElements = getFunctionElements(tableJson);
+        List<JsonElement> tableFunctions = mergeFunctionElements(inheritedFunctions, tableModifierElements);
+        List<StructureIndexCache.LootTextEntry> tableCountNotes = mergeNotes(inheritedCountNotes, describeFunctions(tableModifierElements));
+        String prefix = pathPrefix == null || pathPrefix.isEmpty() ? "" : pathPrefix + "/";
         for (int poolIndex = 0; poolIndex < pools.size(); poolIndex++) {
             JsonElement poolElement = pools.get(poolIndex);
             if (poolElement == null || !poolElement.isJsonObject()) {
@@ -144,28 +163,26 @@ public final class LootTableItemResolver {
             int totalWeight = estimateTotalWeight(entries);
             String rollsText = describeNumberProvider(pool.get("rolls"), "1");
             String bonusRollsText = describeNumberProvider(pool.get("bonus_rolls"), "0");
-            List<StructureIndexCache.LootTextEntry> poolConditions = describeConditions(pool.get("conditions"));
-            List<JsonElement> poolFunctions = mergeFunctionElements(tableFunctions, pool.get("functions"));
+            List<StructureIndexCache.LootTextEntry> poolConditions = mergeNotes(inheritedChanceNotes, describeConditions(getConditionElements(pool)));
+            List<JsonElement> poolModifierElements = getFunctionElements(pool);
+            List<JsonElement> poolFunctions = mergeFunctionElements(tableFunctions, poolModifierElements);
+            List<StructureIndexCache.LootTextEntry> poolCountNotes = mergeNotes(tableCountNotes, describeFunctions(poolModifierElements));
             for (int entryIndex = 0; entryIndex < entries.size(); entryIndex++) {
                 JsonElement entryElement = entries.get(entryIndex);
                 appendEntries(
-                        detail.entries,
-                        lootTableId,
+                        output,
+                        rootLootTableId,
                         entryElement,
                         totalWeight,
                         rollsText,
                         bonusRollsText,
                         poolConditions,
-                        List.of(),
+                        poolCountNotes,
                         poolFunctions,
-                        "pool[" + poolIndex + "].entry[" + entryIndex + "]"
+                        prefix + "pool[" + poolIndex + "].entry[" + entryIndex + "]"
                 );
             }
         }
-        detail.entries.sort(Comparator
-                .comparing((StructureIndexCache.LootItemEntry entry) -> StructureText(entry.itemId), String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(entry -> entry.itemId, String.CASE_INSENSITIVE_ORDER));
-        return detail;
     }
 
     private void appendEntries(
@@ -184,10 +201,12 @@ public final class LootTableItemResolver {
             return;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
-        List<StructureIndexCache.LootTextEntry> mergedChanceNotes = mergeNotes(inheritedChanceNotes, describeConditions(object.get("conditions")));
-        List<StructureIndexCache.LootTextEntry> mergedCountNotes = mergeNotes(inheritedCountNotes, describeFunctions(object.get("functions")));
-        List<JsonElement> mergedFunctions = mergeFunctionElements(inheritedFunctions, object.get("functions"));
+        String type = normalizeMinecraftId(getString(object, "type"));
+        List<JsonElement> entryConditionElements = getConditionElements(object);
+        List<JsonElement> entryModifierElements = getFunctionElements(object);
+        List<StructureIndexCache.LootTextEntry> mergedChanceNotes = mergeNotes(inheritedChanceNotes, describeConditions(entryConditionElements));
+        List<StructureIndexCache.LootTextEntry> mergedCountNotes = mergeNotes(inheritedCountNotes, describeFunctions(entryModifierElements));
+        List<JsonElement> mergedFunctions = mergeFunctionElements(inheritedFunctions, entryModifierElements);
         int weight = Math.max(getInt(object, "weight", 1), 1);
         int quality = getInt(object, "quality", 0);
         List<StructureIndexCache.LootTextEntry> chanceNotes = mergeNotes(List.of(buildRelativeWeightNote(weight, totalWeight)), mergedChanceNotes);
@@ -202,7 +221,11 @@ public final class LootTableItemResolver {
         }
 
         if ("minecraft:tag".equals(type)) {
-            Identifier tagId = getIdentifier(object, "name");
+            // MC 26.3 标签条目改用 items 字段（常带 # 前缀），保留 name 作为旧版/模组兼容回退。
+            Identifier tagId = getTagIdentifier(object, "items");
+            if (tagId == null) {
+                tagId = getTagIdentifier(object, "name");
+            }
             if (tagId == null) {
                 return;
             }
@@ -216,7 +239,24 @@ public final class LootTableItemResolver {
         }
 
         if ("minecraft:loot_table".equals(type)) {
-            Identifier childLootTable = getIdentifier(object, "name");
+            JsonElement valueElement = object.get("value");
+            if (valueElement != null && valueElement.isJsonObject()) {
+                appendLootTablePools(
+                        output,
+                        rootLootTableId,
+                        valueElement.getAsJsonObject(),
+                        chanceNotes,
+                        mergedCountNotes,
+                        mergedFunctions,
+                        entryPath + "/inline_loot_table"
+                );
+                return;
+            }
+            // 原版嵌套战利品表使用 value 字段，保留 name 作为旧版/模组兼容回退。
+            Identifier childLootTable = getIdentifier(object, "value");
+            if (childLootTable == null) {
+                childLootTable = getIdentifier(object, "name");
+            }
             if (childLootTable == null) {
                 return;
             }
@@ -290,7 +330,7 @@ public final class LootTableItemResolver {
             return 0;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
+        String type = normalizeMinecraftId(getString(object, "type"));
         if ("minecraft:alternatives".equals(type) || "minecraft:sequence".equals(type) || "minecraft:group".equals(type)) {
             JsonArray children = getArray(object, "children");
             if (children == null) {
@@ -310,7 +350,7 @@ public final class LootTableItemResolver {
 
     private StructureIndexCache.LootItemEntry createLootItemEntry(ItemStack stack, int weight, int quality, String rollsText, String bonusRollsText, List<StructureIndexCache.LootTextEntry> chanceNotes, List<StructureIndexCache.LootTextEntry> countNotes) {
         StructureIndexCache.LootItemEntry entry = new StructureIndexCache.LootItemEntry();
-        StructureIndexCache.ItemStackSnapshot snapshot = ItemStackSnapshotHelper.createSnapshot(stack);
+        StructureIndexCache.ItemStackSnapshot snapshot = ItemStackSnapshotHelper.createSnapshot(stack, lookupProvider);
         entry.itemId = snapshot != null ? ItemStackSnapshotHelper.snapshotItemId(snapshot) : "";
         entry.itemStackTag = snapshot != null && snapshot.stackTag != null ? snapshot.stackTag : "";
         entry.weight = weight;
@@ -339,7 +379,7 @@ public final class LootTableItemResolver {
         StructureIndexCache.ItemStackSnapshot snapshot = new StructureIndexCache.ItemStackSnapshot();
         snapshot.itemId = entry.itemId != null ? entry.itemId : "";
         snapshot.stackTag = entry.itemStackTag != null ? entry.itemStackTag : "";
-        return ItemStackSnapshotHelper.parseSnapshot(snapshot);
+        return ItemStackSnapshotHelper.parseSnapshot(snapshot, lookupProvider);
     }
 
     private ItemStack applyFunctions(ItemStack originalStack, Identifier lootTableId, List<JsonElement> functionElements, String entryPath) {
@@ -347,18 +387,70 @@ public final class LootTableItemResolver {
             return originalStack;
         }
         ItemStack stack = originalStack.copy();
-        LootContext context = createFunctionContext(lootTableId, entryPath);
-        for (LootItemFunction function : decodeFunctions(functionElements)) {
+        LootContext context = null;
+        for (JsonElement functionElement : functionElements) {
+            if (functionElement == null || functionElement.isJsonNull()) {
+                continue;
+            }
+            if (isExplorationMapFunction(functionElement)) {
+                // 跳过原版 exploration_map 同步搜图，避免导出阶段阻塞主线程并触发真实世界区块生成与地图数据写入。
+                if (stack.is(Items.MAP)) {
+                    stack = new ItemStack(Items.FILLED_MAP, Math.max(1, stack.getCount()));
+                }
+                continue;
+            }
+            clampStackCount(stack);
+            LootItemFunction function = decodeFunction(functionElement);
+            if (function == null) {
+                continue;
+            }
+            if (context == null) {
+                context = createFunctionContext(lootTableId, entryPath);
+            }
             try {
                 ItemStack modified = function.apply(stack, context);
                 if (modified != null) {
                     stack = modified;
                 }
+                clampStackCount(stack);
             } catch (Exception exception) {
                 JeiStructures.LOGGER.debug("Failed to apply loot function while resolving {} at {}", lootTableId, entryPath, exception);
             }
         }
         return stack;
+    }
+
+    // 兼容 MC 26.3（"type" 字段与 filtered/sequence 嵌套）与旧版（"function" 字段），拦截所有 exploration_map 同步搜图。
+    private static boolean isExplorationMapFunction(JsonElement functionElement) {
+        if (functionElement == null || !functionElement.isJsonObject()) {
+            return false;
+        }
+        JsonObject object = functionElement.getAsJsonObject();
+        String fn = resolveTypeId(object, "type", "function");
+        if ("minecraft:exploration_map".equals(fn)) {
+            return true;
+        }
+        for (String nestedKey : new String[]{"modifier", "modifiers", "functions", "on_pass", "on_fail"}) {
+            if (!object.has(nestedKey)) {
+                continue;
+            }
+            for (JsonElement nested : collectElements(object.get(nestedKey))) {
+                if (isExplorationMapFunction(nested)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void clampStackCount(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        int maxStackSize = Math.max(1, stack.getMaxStackSize());
+        if (stack.getCount() > maxStackSize) {
+            stack.setCount(maxStackSize);
+        }
     }
 
     private LootContext createFunctionContext(Identifier lootTableId, String entryPath) {
@@ -371,59 +463,107 @@ public final class LootTableItemResolver {
                 .create(Optional.empty());
     }
 
-    private List<LootItemFunction> decodeFunctions(List<JsonElement> functionElements) {
-        if (functionElements == null || functionElements.isEmpty()) {
-            return List.of();
+    private LootItemFunction decodeFunction(JsonElement functionElement) {
+        try {
+            return LootItemFunctions.DIRECT_CODEC.parse(registryOps, functionElement).result().orElse(null);
+        } catch (Exception exception) {
+            JeiStructures.LOGGER.debug("Failed to decode loot function: {}", functionElement, exception);
+            return null;
         }
-        List<LootItemFunction> functions = new ArrayList<>(functionElements.size());
-        for (JsonElement functionElement : functionElements) {
-            if (functionElement == null || functionElement.isJsonNull()) {
-                continue;
-            }
-            try {
-                LootItemFunctions.DIRECT_CODEC.parse(registryOps, functionElement).result().ifPresent(functions::add);
-            } catch (Exception exception) {
-                JeiStructures.LOGGER.debug("Failed to decode loot function: {}", functionElement, exception);
-            }
-        }
-        return List.copyOf(functions);
     }
 
-    private static List<JsonElement> mergeFunctionElements(List<JsonElement> inheritedFunctions, JsonElement localFunctionsElement) {
-        List<JsonElement> localFunctions = toFunctionElements(localFunctionsElement);
-        if ((inheritedFunctions == null || inheritedFunctions.isEmpty()) && localFunctions.isEmpty()) {
+    // 规范化战利品表 JSON 中省略命名空间的原版简写标识（如 "item" -> "minecraft:item"）。
+    private static String normalizeMinecraftId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.indexOf(':') < 0 ? "minecraft:" + trimmed : trimmed;
+    }
+
+    private static List<JsonElement> mergeFunctionElements(List<JsonElement> inheritedFunctions, List<JsonElement> localFunctions) {
+        boolean hasInherited = inheritedFunctions != null && !inheritedFunctions.isEmpty();
+        boolean hasLocal = localFunctions != null && !localFunctions.isEmpty();
+        if (!hasInherited && !hasLocal) {
             return List.of();
         }
         List<JsonElement> merged = new ArrayList<>();
-        if (inheritedFunctions != null && !inheritedFunctions.isEmpty()) {
+        if (hasInherited) {
             merged.addAll(inheritedFunctions);
         }
-        merged.addAll(localFunctions);
+        if (hasLocal) {
+            merged.addAll(localFunctions);
+        }
         return List.copyOf(merged);
     }
 
-    private static List<JsonElement> getElements(JsonObject object, String key) {
+    // 读取 MC 26.3 单数/对象或数组形式的 modifier，并兼容旧版 modifiers / functions 字段。
+    private static List<JsonElement> getFunctionElements(JsonObject object) {
         if (object == null) {
             return List.of();
         }
-        return toFunctionElements(object.get(key));
+        List<JsonElement> result = new ArrayList<>();
+        appendCollectedElements(result, object.get("modifier"));
+        appendCollectedElements(result, object.get("modifiers"));
+        appendCollectedElements(result, object.get("functions"));
+        return result.isEmpty() ? List.of() : List.copyOf(result);
     }
 
-    private static List<JsonElement> toFunctionElements(JsonElement element) {
-        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+    // 读取 MC 26.3 单数/对象、数组或谓词引用的 condition，并兼容旧版 conditions 字段。
+    private static List<JsonElement> getConditionElements(JsonObject object) {
+        if (object == null) {
             return List.of();
         }
-        JsonArray array = element.getAsJsonArray();
-        if (array.isEmpty()) {
+        List<JsonElement> result = new ArrayList<>();
+        appendCollectedElements(result, object.get("condition"));
+        appendCollectedElements(result, object.get("conditions"));
+        return result.isEmpty() ? List.of() : List.copyOf(result);
+    }
+
+    private static List<JsonElement> collectElements(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
             return List.of();
         }
-        List<JsonElement> elements = new ArrayList<>(array.size());
-        for (JsonElement value : array) {
-            if (value != null && !value.isJsonNull()) {
-                elements.add(value);
+        List<JsonElement> result = new ArrayList<>();
+        appendCollectedElements(result, element);
+        return result.isEmpty() ? List.of() : List.copyOf(result);
+    }
+
+    private static void appendCollectedElements(List<JsonElement> target, JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return;
+        }
+        if (element.isJsonArray()) {
+            for (JsonElement value : element.getAsJsonArray()) {
+                if (value != null && !value.isJsonNull()) {
+                    target.add(value);
+                }
             }
+            return;
         }
-        return elements.isEmpty() ? List.of() : List.copyOf(elements);
+        if (element.isJsonObject() || element.isJsonPrimitive()) {
+            target.add(element);
+        }
+    }
+
+    private static String resolveTypeId(JsonObject object, String primaryKey, String legacyKey) {
+        String raw = getString(object, primaryKey);
+        if (raw.isBlank() && legacyKey != null) {
+            raw = getString(object, legacyKey);
+        }
+        return normalizeMinecraftId(raw);
+    }
+
+    private static Identifier getTagIdentifier(JsonObject object, String key) {
+        String value = getString(object, key);
+        if (value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.startsWith("#")) {
+            trimmed = trimmed.substring(1).trim();
+        }
+        return trimmed.isBlank() ? null : Identifier.tryParse(trimmed);
     }
 
     private static long computeSeed(Identifier lootTableId, String entryPath) {
@@ -456,7 +596,7 @@ public final class LootTableItemResolver {
             return fallback;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
+        String type = normalizeMinecraftId(getString(object, "type"));
         if (object.has("value")) {
             return describeNumberProvider(object.get("value"), fallback);
         }
@@ -484,22 +624,70 @@ public final class LootTableItemResolver {
         return minText + "~" + maxText;
     }
 
-    private List<StructureIndexCache.LootTextEntry> describeConditions(JsonElement element) {
-        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+    // 原版 minecraft:random_chance 使用 0~1 概率值，展示给带百分号的翻译键时换算为百分数（如 0.75 -> 75）。
+    private String describeChancePercentage(JsonElement element, String fallback) {
+        Double numeric = extractConstantNumber(element);
+        if (numeric != null) {
+            return formatCompactPercentage(numeric * 100.0D);
+        }
+        return describeNumberProvider(element, fallback);
+    }
+
+    private static Double extractConstantNumber(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return null;
+        }
+        if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) {
+            return element.getAsDouble();
+        }
+        if (element.isJsonObject()) {
+            JsonObject object = element.getAsJsonObject();
+            String type = normalizeMinecraftId(getString(object, "type"));
+            if (("minecraft:constant".equals(type) || type.isBlank()) && object.has("value") && object.get("value").isJsonPrimitive() && object.get("value").getAsJsonPrimitive().isNumber()) {
+                return object.get("value").getAsDouble();
+            }
+        }
+        return null;
+    }
+
+    private static String formatCompactPercentage(double percent) {
+        double rounded = Math.rint(percent * 100.0D) / 100.0D;
+        if (Math.abs(rounded - Math.rint(rounded)) < 1.0E-6D) {
+            return Long.toString(Math.round(rounded));
+        }
+        String formatted = String.format(Locale.ROOT, "%.2f", rounded);
+        while (formatted.contains(".") && (formatted.endsWith("0") || formatted.endsWith("."))) {
+            formatted = formatted.substring(0, formatted.length() - 1);
+        }
+        return formatted;
+    }
+
+    private List<StructureIndexCache.LootTextEntry> describeConditions(List<JsonElement> conditionElements) {
+        if (conditionElements == null || conditionElements.isEmpty()) {
             return List.of();
         }
         List<StructureIndexCache.LootTextEntry> descriptions = new ArrayList<>();
-        for (JsonElement conditionElement : element.getAsJsonArray()) {
-            if (conditionElement == null || !conditionElement.isJsonObject()) {
+        for (JsonElement conditionElement : conditionElements) {
+            if (conditionElement == null || conditionElement.isJsonNull()) {
+                continue;
+            }
+            if (conditionElement.isJsonPrimitive()) {
+                String ref = normalizeMinecraftId(conditionElement.getAsString());
+                if (!ref.isBlank()) {
+                    descriptions.add(note("jei_structures.loot_note.condition_type", simplifyKey(ref)));
+                }
+                continue;
+            }
+            if (!conditionElement.isJsonObject()) {
                 continue;
             }
             JsonObject condition = conditionElement.getAsJsonObject();
-            String type = getString(condition, "condition");
+            String type = resolveTypeId(condition, "type", "condition");
             if (type.isBlank()) {
                 continue;
             }
             if ("minecraft:random_chance".equals(type)) {
-                descriptions.add(note("jei_structures.loot_note.condition_random_chance", describeNumberProvider(condition.get("chance"), "?")));
+                descriptions.add(note("jei_structures.loot_note.condition_random_chance", describeChancePercentage(condition.get("chance"), "?")));
                 continue;
             }
             if ("minecraft:random_chance_with_looting".equals(type)) {
@@ -511,17 +699,27 @@ public final class LootTableItemResolver {
         return List.copyOf(descriptions);
     }
 
-    private List<StructureIndexCache.LootTextEntry> describeFunctions(JsonElement element) {
-        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+    private List<StructureIndexCache.LootTextEntry> describeFunctions(List<JsonElement> functionElements) {
+        if (functionElements == null || functionElements.isEmpty()) {
             return List.of();
         }
         List<StructureIndexCache.LootTextEntry> descriptions = new ArrayList<>();
-        for (JsonElement functionElement : element.getAsJsonArray()) {
-            if (functionElement == null || !functionElement.isJsonObject()) {
+        for (JsonElement functionElement : functionElements) {
+            if (functionElement == null || functionElement.isJsonNull()) {
+                continue;
+            }
+            if (functionElement.isJsonPrimitive()) {
+                String ref = normalizeMinecraftId(functionElement.getAsString());
+                if (!ref.isBlank()) {
+                    descriptions.add(note("jei_structures.loot_note.function_type", simplifyKey(ref)));
+                }
+                continue;
+            }
+            if (!functionElement.isJsonObject()) {
                 continue;
             }
             JsonObject function = functionElement.getAsJsonObject();
-            String type = getString(function, "function");
+            String type = resolveTypeId(function, "type", "function");
             if (type.isBlank()) {
                 continue;
             }
@@ -530,7 +728,10 @@ public final class LootTableItemResolver {
                 continue;
             }
             if ("minecraft:limit_count".equals(type)) {
-                descriptions.add(note("jei_structures.loot_note.count_limit", buildRangeText(function.get("min"), function.get("max"))));
+                JsonObject limitObject = function.has("limit") && function.get("limit").isJsonObject()
+                        ? function.getAsJsonObject("limit")
+                        : function;
+                descriptions.add(note("jei_structures.loot_note.count_limit", buildRangeText(limitObject.get("min"), limitObject.get("max"))));
                 continue;
             }
             descriptions.add(note("jei_structures.loot_note.function_type", simplifyKey(type)));

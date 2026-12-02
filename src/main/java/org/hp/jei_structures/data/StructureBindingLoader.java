@@ -48,9 +48,12 @@ public final class StructureBindingLoader {
     private static void loadExportStructureToMobsDir(Path root, StructureBindingData data) {
         for (JsonObject json : readExportJsonObjects(root, "structure_to_mobs")) {
             for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
+                if (entry.getKey().isBlank()) {
+                    continue;
+                }
                 List<String> entityIds = readStringArray(entry.getValue());
-                if (entry.getKey().isBlank() || entityIds.isEmpty()) {
-                    JeiStructures.LOGGER.warn("Skipped export mob binding with an empty structure id or entity list");
+                // 空生物列表表示该结构已完成采集但内部无自然生物，正常静默跳过。
+                if (entityIds.isEmpty()) {
                     continue;
                 }
                 data.addExportMobBinding(entry.getKey(), entityIds);
@@ -284,7 +287,8 @@ public final class StructureBindingLoader {
             }
             StructureIndexCache.LootTextEntry entry = new StructureIndexCache.LootTextEntry();
             entry.translationKey = translationKey;
-            entry.args = new ArrayList<>(readStringArray(object.get("args")));
+            // 翻译参数允许重复值（例如相对权重 1/1），必须按原序保留且不得去重。
+            entry.args = new ArrayList<>(readOrderedStringArray(object.get("args")));
             result.add(entry);
         }
         return result;
@@ -406,6 +410,22 @@ public final class StructureBindingLoader {
                 }
             }
         }
+    }
+
+    private static List<String> readOrderedStringArray(JsonElement element) {
+        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+            return List.of();
+        }
+        List<String> values = new ArrayList<>();
+        for (JsonElement child : element.getAsJsonArray()) {
+            if (child != null && child.isJsonPrimitive()) {
+                String value = child.getAsString();
+                if (!value.isBlank()) {
+                    values.add(value);
+                }
+            }
+        }
+        return List.copyOf(values);
     }
 
     private static List<String> readStringArray(JsonElement element) {
