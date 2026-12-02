@@ -27,6 +27,12 @@ public final class CurrentStructureClientState {
         }
     }
 
+    // 退出世界或断开服务器时清理客户端结构追踪状态与已展示弹窗集合。
+    public static void reset() {
+        currentStructureId = "";
+        shownToastStructureIds.clear();
+    }
+
     // 消费按键并打开当前结构的 JEI 或 EMI 页面。
     public static void handleClientTick() {
         while (JeiStructuresClientEvents.OPEN_CURRENT_STRUCTURE.consumeClick()) {

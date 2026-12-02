@@ -3,6 +3,7 @@ package org.hp.jei_structures.debug;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -21,6 +22,10 @@ public final class DebugStructureCaptureScanning {
     }
 
     public static MobSampleResult captureLivingEntities(ServerLevelContext context, BoundingBox box, Set<String> mobIds, boolean discard) {
+        return captureLivingEntities(context, box, mobIds, discard, null);
+    }
+
+    public static MobSampleResult captureLivingEntities(ServerLevelContext context, BoundingBox box, Set<String> mobIds, boolean discard, java.util.function.Predicate<LivingEntity> extraFilter) {
         if (context == null || context.level() == null || box == null || mobIds == null) {
             return new MobSampleResult(0, 0, mobIds != null ? mobIds.size() : 0);
         }
@@ -34,7 +39,16 @@ public final class DebugStructureCaptureScanning {
                 box.maxY() + 1.0D,
                 box.maxZ() + 1.0D
         );
-        List<LivingEntity> entities = context.level().getEntitiesOfClass(LivingEntity.class, bounds, entity -> entity != null && entity.isAlive() && !StructureCaptureEntityFilter.isNaturalSpawn(entity) && !context.playerPredicate().test(entity));
+        List<LivingEntity> entities = context.level().getEntitiesOfClass(
+                LivingEntity.class,
+                bounds,
+                entity -> entity != null
+                        && entity.isAlive()
+                        && !(entity instanceof ArmorStand)
+                        && !StructureCaptureEntityFilter.isNaturalSpawn(entity)
+                        && !context.playerPredicate().test(entity)
+                        && (extraFilter == null || extraFilter.test(entity))
+        );
         for (LivingEntity entity : entities) {
             sampled++;
             ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());

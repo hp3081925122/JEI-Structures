@@ -3,6 +3,7 @@ package org.hp.jei_structures.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -27,5 +28,11 @@ public final class JeiStructuresClientEvents {
         if (event.phase == TickEvent.Phase.END) {
             CurrentStructureClientState.handleClientTick();
         }
+    }
+
+    // 退出世界或断开服务器时复位客户端结构弹窗去重状态。
+    @SubscribeEvent
+    public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        CurrentStructureClientState.reset();
     }
 }

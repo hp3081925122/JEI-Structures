@@ -12,6 +12,8 @@ import net.minecraftforge.network.PacketDistributor;
 import org.hp.jei_structures.JeiStructures;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
+import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
+import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
 import org.hp.jei_structures.network.CurrentStructurePacket;
 import org.hp.jei_structures.network.JeiStructuresNetwork;
 
@@ -34,7 +36,7 @@ public final class CurrentStructureTracker {
 
     // 每秒检查玩家所在的结构，并在结构变化时同步一次客户端状态。
     public static void tick(MinecraftServer server) {
-        if (server == null) {
+        if (server == null || DebugCaptureOptimizationGuard.isCaptureActive() || DebugCaptureTickFreeze.isFrozenOnServerThread()) {
             return;
         }
         tickCounter++;

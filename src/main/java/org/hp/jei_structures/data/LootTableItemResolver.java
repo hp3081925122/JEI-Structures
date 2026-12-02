@@ -147,7 +147,7 @@ public final class LootTableItemResolver {
             return;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
+        String type = normalizeMinecraftId(getString(object, "type"));
         List<StructureIndexCache.LootTextEntry> mergedChanceNotes = mergeNotes(inheritedChanceNotes, describeConditions(object.get("conditions")));
         List<StructureIndexCache.LootTextEntry> mergedCountNotes = mergeNotes(inheritedCountNotes, describeFunctions(object.get("functions")));
         List<String> mergedFunctions = functionJsons(object.get("functions"));
@@ -235,7 +235,7 @@ public final class LootTableItemResolver {
             return 0;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
+        String type = normalizeMinecraftId(getString(object, "type"));
         if ("minecraft:alternatives".equals(type) || "minecraft:sequence".equals(type) || "minecraft:group".equals(type)) {
             JsonArray children = getArray(object, "children");
             if (children == null) {
@@ -299,7 +299,7 @@ public final class LootTableItemResolver {
             return fallback;
         }
         JsonObject object = element.getAsJsonObject();
-        String type = getString(object, "type");
+        String type = normalizeMinecraftId(getString(object, "type"));
         if (object.has("value")) {
             return describeNumberProvider(object.get("value"), fallback);
         }
@@ -375,7 +375,7 @@ public final class LootTableItemResolver {
                 continue;
             }
             JsonObject condition = conditionElement.getAsJsonObject();
-            String type = getString(condition, "condition");
+            String type = normalizeMinecraftId(getString(condition, "condition"));
             if (type.isBlank()) {
                 continue;
             }
@@ -402,7 +402,7 @@ public final class LootTableItemResolver {
                 continue;
             }
             JsonObject function = functionElement.getAsJsonObject();
-            String type = getString(function, "function");
+            String type = normalizeMinecraftId(getString(function, "function"));
             if (type.isBlank()) {
                 continue;
             }
@@ -491,6 +491,15 @@ public final class LootTableItemResolver {
             return null;
         }
         return object.getAsJsonArray(key);
+    }
+
+    // 规范化战利品表 JSON 中省略命名空间的原版简写标识（如 "item" -> "minecraft:item"）。
+    private static String normalizeMinecraftId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.indexOf(':') < 0 ? "minecraft:" + trimmed : trimmed;
     }
 
     private static String getString(JsonObject object, String key) {

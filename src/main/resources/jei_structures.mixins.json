@@ -7,6 +7,7 @@
   "refmap": "jei_structures.refmap.json",
   "mixins": [
     "BlockEntityTickFreezeMixin",
+    "ChunkAccessCaptureMixin",
     "ChunkGeneratorFeatureSkipMixin",
     "ChunkGeneratorLocateCancelMixin",
     "ChunkMapAccessor",
