@@ -327,6 +327,44 @@ public final class LootTableItemResolver {
         return minText + "~" + maxText;
     }
 
+    // 原版 minecraft:random_chance 使用 0~1 概率值，展示给带百分号的翻译键时换算为百分数（如 0.75 -> 75）。
+    private String describeChancePercentage(JsonElement element, String fallback) {
+        Double numeric = extractConstantNumber(element);
+        if (numeric != null) {
+            return formatCompactPercentage(numeric * 100.0D);
+        }
+        return describeNumberProvider(element, fallback);
+    }
+
+    private static Double extractConstantNumber(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return null;
+        }
+        if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) {
+            return element.getAsDouble();
+        }
+        if (element.isJsonObject()) {
+            JsonObject object = element.getAsJsonObject();
+            String type = getString(object, "type");
+            if (("minecraft:constant".equals(type) || type.isBlank()) && object.has("value") && object.get("value").isJsonPrimitive() && object.get("value").getAsJsonPrimitive().isNumber()) {
+                return object.get("value").getAsDouble();
+            }
+        }
+        return null;
+    }
+
+    private static String formatCompactPercentage(double percent) {
+        double rounded = Math.rint(percent * 100.0D) / 100.0D;
+        if (Math.abs(rounded - Math.rint(rounded)) < 1.0E-6D) {
+            return Long.toString(Math.round(rounded));
+        }
+        String formatted = String.format(Locale.ROOT, "%.2f", rounded);
+        while (formatted.contains(".") && (formatted.endsWith("0") || formatted.endsWith("."))) {
+            formatted = formatted.substring(0, formatted.length() - 1);
+        }
+        return formatted;
+    }
+
     private List<StructureIndexCache.LootTextEntry> describeConditions(JsonElement element) {
         if (element == null || element.isJsonNull() || !element.isJsonArray()) {
             return List.of();
@@ -342,7 +380,7 @@ public final class LootTableItemResolver {
                 continue;
             }
             if ("minecraft:random_chance".equals(type)) {
-                descriptions.add(note("jei_structures.loot_note.condition_random_chance", describeNumberProvider(condition.get("chance"), "?")));
+                descriptions.add(note("jei_structures.loot_note.condition_random_chance", describeChancePercentage(condition.get("chance"), "?")));
                 continue;
             }
             if ("minecraft:random_chance_with_looting".equals(type)) {

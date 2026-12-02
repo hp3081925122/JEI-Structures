@@ -304,7 +304,7 @@ public final class StructureBindingLoader {
             }
             StructureIndexCache.LootTextEntry entry = new StructureIndexCache.LootTextEntry();
             entry.translationKey = translationKey;
-            entry.args = new ArrayList<>(readStringArray(object.get("args")));
+            entry.args = readOrderedStringArray(object.get("args"));
             result.add(entry);
         }
         return result;
@@ -438,6 +438,20 @@ public final class StructureBindingLoader {
             }
         }
         return result;
+    }
+
+    // 翻译参数必须保序且不去重（例如相对权重 1/1 的 ["1","1","100"]），避免占位符参数缺失。
+    private static List<String> readOrderedStringArray(JsonElement element) {
+        List<String> values = new ArrayList<>();
+        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+            return values;
+        }
+        for (JsonElement child : element.getAsJsonArray()) {
+            if (child != null && child.isJsonPrimitive()) {
+                values.add(child.getAsString());
+            }
+        }
+        return values;
     }
 
     private static List<String> readStringArray(JsonElement element) {

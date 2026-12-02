@@ -105,6 +105,9 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         if (display.kind() == StructureRecipe.SlotKind.ITEM && display.itemStack() != null && !display.itemStack().isEmpty()) {
             return getOrCreateItemSlot(index, display).getTooltip(mouseX, mouseY + scrollOffset);
         }
+        if (display.kind() == StructureRecipe.SlotKind.BIOME && display.biome() != null) {
+            return toClientTooltip(BiomeIngredient.buildTooltipLines(display.biome(), recipe.getSlotTooltips(display.slotName())));
+        }
         return toClientTooltip(recipe.getSlotTooltips(display.slotName()));
     }
 
