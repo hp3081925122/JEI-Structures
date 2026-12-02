@@ -11,6 +11,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
+import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
+import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
 import org.hp.jei_structures.network.CurrentStructurePayload;
 
 import java.util.ArrayList;
@@ -29,8 +31,16 @@ public final class CurrentStructureTracker {
     private CurrentStructureTracker() {
     }
 
+    // 退出或切换存档时清理玩家与结构缓存引用，避免旧服务端实例常驻内存。
+    public static void resetOnServerStopped() {
+        LAST_SENT_STRUCTURE.clear();
+        cachedStructures = List.of();
+        cachedSource = null;
+        tickCounter = 0;
+    }
+
     public static void tick(MinecraftServer server) {
-        if (server == null) {
+        if (server == null || DebugCaptureOptimizationGuard.isCaptureActive() || DebugCaptureTickFreeze.isFrozenOnServerThread()) {
             return;
         }
         tickCounter++;

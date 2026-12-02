@@ -3,10 +3,11 @@ package org.hp.jei_structures.jei;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
-import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
+import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
-import mezz.jei.api.helpers.IGuiHelper;
+import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.gui.widgets.IRecipeExtrasBuilder;
+import mezz.jei.api.helpers.IGuiHelper;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.RecipeType;
@@ -15,8 +16,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.hp.jei_structures.JeiStructures;
@@ -28,19 +29,24 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
 
     public static final RecipeType<StructureRecipe> TYPE = RecipeType.create(JeiStructures.MODID, "structure_index", StructureRecipe.class);
 
-    private static final int WIDTH = 188;
-    private static final int MAX_HEIGHT = 170;
+    private static final int WIDTH = 204;
+    private static final int MAX_HEIGHT = 202;
     private static final int MIN_HEIGHT = 80;
+    private static final int CONTENT_X = 6;
+    private static final int CONTENT_Y = 14;
+    private static final int CONTENT_WIDTH = 198;
     private static final int TITLE_MAX_LINES = 2;
     private static final int TITLE_LINE_HEIGHT = 10;
-    private static final int TITLE_WRAP_WIDTH = WIDTH - 8;
-    private static final int CONTENT_X = 4;
-    private static final int CONTENT_Y = 16;
-    private static final int CONTENT_WIDTH = 180;
-    private static final int CONTENT_PADDING_Y = 4;
+    private static final int CONTENT_PADDING_Y = 5;
+    private static final int TITLE_CENTER_Y = 6;
+    private static final int FIXED_TITLE_Y = 12;
     private static final int SLOT_SPACING = 18;
+    private static final int GRID_COLUMNS = 6;
     private static final int SCROLLBAR_EXTRA_WIDTH = 16;
-    private static final int CONTENT_INSET_X = 4;
+    private static final int CARD_MARGIN = 4;
+    private static final int HEADER_DIVIDER_INSET = 12;
+    private static final int CARD_CONTENT_INSET_X = 11;
+    private static final int TITLE_WRAP_WIDTH = CONTENT_WIDTH - SCROLLBAR_EXTRA_WIDTH - 4;
 
     private final IDrawable icon;
 
@@ -84,10 +90,9 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
 
     @Override
     public void setRecipe(IRecipeLayoutBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
-        long setRecipeStart = DebugRenderTiming.start();
         for (StructureRecipe.ContentBlock block : recipe.getContentBlocks()) {
             for (StructureRecipe.SlotDisplay slot : block.slots()) {
-                var slotBuilder = builder.addSlot(slot.role(), 0, 0)
+                var slotBuilder = builder.addSlot(slot.role(), getCardContentInsetX(), 0)
                         .setStandardSlotBackground()
                         .setSlotName(slot.slotName())
                         .addRichTooltipCallback((IRecipeSlotView recipeSlotView, ITooltipBuilder tooltip) -> {
@@ -104,48 +109,45 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             }
         }
 
-        List<ItemStack> lookupInputs = recipe.getLookupInputs();
-        if (!lookupInputs.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(lookupInputs);
+        List<ItemStack> lookupItems = recipe.getLookupInputs();
+        if (!lookupItems.isEmpty()) {
+            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(lookupItems);
+            builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).addItemStacks(lookupItems);
         }
-        List<ItemStack> lookupOutputs = recipe.getLookupOutputs();
-        if (!lookupOutputs.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).addItemStacks(lookupOutputs);
-        }
-        DebugRenderTiming.end(DebugRenderTiming.Section.SET_RECIPE, setRecipeStart, recipe.getStructureId() + " lookupInputs=" + lookupInputs.size());
-    }
-
-    @Override
-    public void createRecipeExtras(IRecipeExtrasBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
-        long extrasStart = DebugRenderTiming.start();
-        List<mezz.jei.api.gui.ingredient.IRecipeSlotDrawable> slots = builder.getRecipeSlots().getSlots();
-        int contentY = getContentY(recipe);
-        StructureScrollWidget widget = new StructureScrollWidget(recipe, CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY, slots);
-        builder.addSlottedWidget(widget, slots);
-        builder.addInputHandler(widget);
-        DebugRenderTiming.end(DebugRenderTiming.Section.CREATE_EXTRAS, extrasStart, recipe.getStructureId() + " slots=" + slots.size());
     }
 
     @Override
     public void draw(StructureRecipe recipe, IRecipeSlotsView recipeSlotsView, GuiGraphicsExtractor guiGraphics, double mouseX, double mouseY) {
-        long headerStart = DebugRenderTiming.start();
-        Font font = Minecraft.getInstance().font;
-        List<FormattedCharSequence> titleLines = getTitleLines(recipe);
-        for (int index = 0; index < titleLines.size(); index++) {
-            guiGraphics.text(font, titleLines.get(index), CONTENT_X, 4 + index * TITLE_LINE_HEIGHT, 0xFF2B2B2B, false);
-        }
-        DebugRenderTiming.end(DebugRenderTiming.Section.HEADER, headerStart);
+        drawFixedHeader(recipe, guiGraphics, CONTENT_X, getContentY(recipe));
     }
 
-    static void drawScrollableContents(StructureRecipe recipe, GuiGraphicsExtractor guiGraphics, int x, int y) {
-        drawScrollableContents(recipe, guiGraphics, x, y, Integer.MIN_VALUE, Integer.MAX_VALUE);
+    @Override
+    public void createRecipeExtras(IRecipeExtrasBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
+        var recipeSlots = builder.getRecipeSlots();
+        if (recipeSlots == null) {
+            JeiStructures.LOGGER.debug("Skipped JEI structure recipe extras because recipe slots are unavailable for builder {}", builder.getClass().getName());
+            return;
+        }
+        List<IRecipeSlotDrawable> contentSlots = recipeSlots.getSlots();
+        int contentY = getContentY(recipe);
+        StructureScrollWidget widget = new StructureScrollWidget(recipe, CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY, contentSlots);
+        builder.addSlottedWidget(widget, contentSlots);
+        builder.addInputHandler(widget);
     }
 
     static void drawScrollableContents(StructureRecipe recipe, GuiGraphicsExtractor guiGraphics, int x, int y, int visibleTop, int visibleBottom) {
         Font font = Minecraft.getInstance().font;
         int currentY = y + CONTENT_PADDING_Y;
+        int mergedCardX = x + getCardLeftInset();
+        int mergedCardY = currentY;
+        int mergedCardWidth = getCardWidth();
+        int mergedCardHeight = recipe.getMergedContentHeight();
+        drawInnerCard(guiGraphics, mergedCardX, mergedCardY, mergedCardWidth, mergedCardHeight);
+
         List<StructureRecipe.ContentBlock> blocks = recipe.getContentBlocks();
-        for (StructureRecipe.ContentBlock block : blocks) {
+        currentY = mergedCardY;
+        for (int index = 0; index < blocks.size(); index++) {
+            StructureRecipe.ContentBlock block = blocks.get(index);
             int fullBlockHeight = block.getHeight(recipe);
             if (currentY + fullBlockHeight < visibleTop || currentY > visibleBottom) {
                 currentY += fullBlockHeight;
@@ -156,9 +158,14 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
                 int titleColor = getTitleColor(block);
                 int titleLineY = blockY;
                 for (Component titleLine : block.getWrappedTitle(recipe)) {
-                    guiGraphics.text(font, titleLine, x + CONTENT_INSET_X, titleLineY, resolveTextColor(titleLine, titleColor), false);
+                    guiGraphics.text(font, titleLine, x + getCardContentInsetX(), titleLineY, resolveTextColor(titleLine, titleColor), false);
                     titleLineY += recipe.getTextLineHeight();
                 }
+                int titleLineStartX = x + getCardContentInsetX();
+                int titleLineEndX = x + getContentRightEdge() - getCardContentInsetX();
+                int lineColor = getTitleDividerColor(block);
+                int dividerY = currentY + block.getTitleDividerY(recipe);
+                guiGraphics.fill(titleLineStartX, dividerY, titleLineEndX, dividerY + 1, lineColor);
             }
             blockY = currentY + block.getTextStartY(recipe);
             int groupIndex = 0;
@@ -166,7 +173,7 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
                 for (Component wrappedLine : wrappedGroup) {
                     if (blockY + recipe.getTextLineHeight() >= visibleTop && blockY <= visibleBottom) {
                         int textColor = getTextColor(block, groupIndex);
-                        guiGraphics.text(font, wrappedLine, x + CONTENT_INSET_X, blockY, resolveTextColor(wrappedLine, textColor), false);
+                        guiGraphics.text(font, wrappedLine, x + getCardContentInsetX(), blockY, resolveTextColor(wrappedLine, textColor), false);
                     }
                     blockY += recipe.getTextLineHeight();
                 }
@@ -185,9 +192,9 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             int ingredientCount = block.slots().size();
             if (ingredientCount > 0) {
                 for (int index = 0; index < ingredientCount; index++) {
-                    int column = index % recipe.getGridColumns();
-                    int row = index / recipe.getGridColumns();
-                    int slotX = CONTENT_INSET_X + column * SLOT_SPACING;
+                    int column = index % GRID_COLUMNS;
+                    int row = index / GRID_COLUMNS;
+                    int slotX = getCardContentInsetX() + column * SLOT_SPACING;
                     int slotY = blockY + row * SLOT_SPACING + 1;
                     placements.add(new SlotPlacement(slotX, slotY));
                 }
@@ -198,11 +205,15 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
     }
 
     static int getTextWrapPixelWidth() {
-        return CONTENT_WIDTH - SCROLLBAR_EXTRA_WIDTH - CONTENT_INSET_X * 2;
+        return getContentWidthWithoutScrollbar() - getCardContentInsetX() * 2;
     }
 
     static int getHeaderContentOffset(StructureRecipe recipe) {
         return CONTENT_PADDING_Y;
+    }
+
+    static int getCardContentInsetX() {
+        return CARD_CONTENT_INSET_X;
     }
 
     static int getScrollbarWidth() {
@@ -231,6 +242,22 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
         return CONTENT_WIDTH;
     }
 
+    private static int getContentWidthWithoutScrollbar() {
+        return CONTENT_WIDTH - getScrollbarWidth();
+    }
+
+    private static int getContentRightEdge() {
+        return getContentWidthWithoutScrollbar();
+    }
+
+    private static int getCardWidth() {
+        return getContentWidthWithoutScrollbar() - getCardLeftInset() * 2;
+    }
+
+    private static int getCardLeftInset() {
+        return CARD_MARGIN;
+    }
+
     static void drawPanel(GuiGraphicsExtractor guiGraphics, int x, int y, int width, int height) {
         guiGraphics.fill(x, y, x + width, y + height, 0xFFE3E3E3);
         guiGraphics.fill(x, y, x + width, y + 1, 0xFFF8F8F8);
@@ -248,6 +275,18 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
         };
     }
 
+    private static int getTitleDividerColor(StructureRecipe.ContentBlock block) {
+        if (block.isMergedItemOnlyBlock()) {
+            return 0xFF686868;
+        }
+        return switch (block.blockType()) {
+            case SUMMARY -> 0xFFD8D8D8;
+            case LEAD_DETAIL -> 0xFF686868;
+            case TAIL -> 0xFFD7D7D7;
+            case DEFAULT -> 0xFFECECEC;
+        };
+    }
+
     private static int getTextColor(StructureRecipe.ContentBlock block, int groupIndex) {
         return switch (block.blockType()) {
             case SUMMARY -> groupIndex < 2 ? 0xFF717171 : 0xFF929292;
@@ -255,6 +294,33 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             case TAIL -> 0xFF777777;
             case DEFAULT -> 0xFF646464;
         };
+    }
+
+    private static void drawInnerCard(GuiGraphicsExtractor guiGraphics, int x, int y, int width, int height) {
+        guiGraphics.fill(x, y, x + width, y + height, 0xFFFBFBFB);
+        guiGraphics.fill(x, y, x + width, y + 1, 0xFFFFFFFF);
+        guiGraphics.fill(x, y, x + 1, y + height, 0xFFFFFFFF);
+        guiGraphics.fill(x + width - 1, y, x + width, y + height, 0xFFD5D5D5);
+        guiGraphics.fill(x, y + height - 1, x + width, y + height, 0xFFD5D5D5);
+    }
+
+    static void drawFixedHeader(StructureRecipe recipe, GuiGraphicsExtractor guiGraphics, int x, int y) {
+        Font font = Minecraft.getInstance().font;
+        List<FormattedCharSequence> titleLines = getTitleLines(recipe);
+        int centerX = x + getContentRightEdge() / 2;
+        int titleY = y - FIXED_TITLE_Y - (titleLines.size() - 1) * TITLE_LINE_HEIGHT + TITLE_CENTER_Y - font.lineHeight / 2;
+        for (int index = 0; index < titleLines.size(); index++) {
+            FormattedCharSequence line = titleLines.get(index);
+            guiGraphics.text(font, line, centerX - font.width(line) / 2, titleY + index * TITLE_LINE_HEIGHT, 0xFF2A2A2A, false);
+        }
+        int dividerY = y - 1;
+        guiGraphics.fill(
+                x + getCardContentInsetX() + HEADER_DIVIDER_INSET,
+                dividerY,
+                x + getContentRightEdge() - getCardContentInsetX() - HEADER_DIVIDER_INSET,
+                dividerY + 1,
+                0xFFDDDDDD
+        );
     }
 
     private static int resolveTextColor(Component text, int fallbackColor) {

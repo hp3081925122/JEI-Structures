@@ -3,16 +3,16 @@ package org.hp.jei_structures.jei;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.ingredients.ITypedIngredient;
-import mezz.jei.api.runtime.IJeiRuntime;
 import mezz.jei.api.recipe.advanced.ISimpleRecipeManagerPlugin;
 import mezz.jei.api.registration.IAdvancedRegistration;
 import mezz.jei.api.registration.IModIngredientRegistration;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
+import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.fml.ModList;
 import org.hp.jei_structures.JeiStructures;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
@@ -26,8 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
 @JeiPlugin
@@ -37,6 +39,8 @@ public final class JeiStructuresPlugin implements IModPlugin {
     private static volatile IJeiRuntime runtime;
     private static volatile StructureRecipeCategory category;
     private static volatile StructureRecipeLookupPlugin lookupPlugin;
+    private static final Set<Identifier> REGISTERED_BIOME_IDS = ConcurrentHashMap.newKeySet();
+    private static final AtomicBoolean RUNTIME_SYNC_QUEUED = new AtomicBoolean(false);
     private static final ExecutorService LOOKUP_WARMUP_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "JEI Structures Lookup Warmup");
         thread.setDaemon(true);
@@ -53,6 +57,12 @@ public final class JeiStructuresPlugin implements IModPlugin {
     @Override
     public void registerIngredients(IModIngredientRegistration registration) {
         List<StructureBiomeIcon> biomes = buildBiomeIngredients(StructureIndexCacheLoader.load());
+        REGISTERED_BIOME_IDS.clear();
+        for (StructureBiomeIcon biome : biomes) {
+            if (biome != null && biome.biomeId() != null) {
+                REGISTERED_BIOME_IDS.add(biome.biomeId());
+            }
+        }
         registration.register(BiomeIngredient.INSTANCE, biomes, BiomeIngredient.INSTANCE, BiomeIngredient.INSTANCE, StructureBiomeIcon.CODEC);
     }
 
@@ -76,18 +86,68 @@ public final class JeiStructuresPlugin implements IModPlugin {
         JeiStructures.LOGGER.debug("Registered lazy structure recipe lookup plugin with {} recipes", getSharedRecipes().size());
     }
 
+    // 保存 JEI 运行时对象并监听索引更新，确保采集自动导出后无需重启即可查看最新结构数据。
     @Override
     public void onRuntimeAvailable(IJeiRuntime jeiRuntime) {
         runtime = jeiRuntime;
-        StructureRecipeLookupPlugin plugin = lookupPlugin;
-        if (plugin != null) {
-            plugin.prewarm();
-        }
+        StructureIndexCacheLoader.registerCacheUpdateListener(JeiStructuresPlugin::scheduleRuntimeSync);
+        scheduleRuntimeSync();
     }
 
     @Override
     public void onRuntimeUnavailable() {
         runtime = null;
+        REGISTERED_BIOME_IDS.clear();
+    }
+
+    // 投递到客户端渲染线程同步 JEI 运行时新增群系、分类可见性与查询索引。
+    public static void scheduleRuntimeSync() {
+        if (runtime == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) {
+            return;
+        }
+        if (!RUNTIME_SYNC_QUEUED.compareAndSet(false, true)) {
+            return;
+        }
+        minecraft.execute(JeiStructuresPlugin::syncRuntimeRecipesOnMainThread);
+    }
+
+    private static void syncRuntimeRecipesOnMainThread() {
+        RUNTIME_SYNC_QUEUED.set(false);
+        IJeiRuntime currentRuntime = runtime;
+        if (currentRuntime == null) {
+            return;
+        }
+        try {
+            StructureIndexCache cache = StructureIndexCacheLoader.load();
+            List<StructureBiomeIcon> addedBiomes = new ArrayList<>();
+            for (StructureBiomeIcon biome : buildBiomeIngredients(cache)) {
+                if (biome != null && biome.biomeId() != null && REGISTERED_BIOME_IDS.add(biome.biomeId())) {
+                    addedBiomes.add(biome);
+                }
+            }
+            if (!addedBiomes.isEmpty()) {
+                currentRuntime.getIngredientManager().addIngredientsAtRuntime(BiomeIngredient.INSTANCE, addedBiomes);
+            }
+            List<StructureRecipe> latestRecipes = getSharedRecipes();
+            if (!latestRecipes.isEmpty()) {
+                currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.TYPE);
+            }
+            StructureRecipeLookupPlugin plugin = lookupPlugin;
+            if (plugin != null) {
+                plugin.prewarm();
+            }
+            JeiStructures.LOGGER.info(
+                    "Synchronized JEI structure index at runtime: recipes={}, addedBiomes={}",
+                    latestRecipes.size(),
+                    addedBiomes.size()
+            );
+        } catch (Throwable throwable) {
+            JeiStructures.LOGGER.error("Failed to synchronize JEI structure index at runtime", throwable);
+        }
     }
 
     public static boolean openStructureRecipe(String structureId) {
@@ -122,11 +182,9 @@ public final class JeiStructuresPlugin implements IModPlugin {
     }
 
     public static List<StructureRecipe> getSharedRecipes() {
-        long sharedStart = DebugRenderTiming.start();
         StructureIndexCache cache = StructureIndexCacheLoader.load();
         CachedRecipes snapshot = cachedRecipes;
         if (snapshot != null && snapshot.sourceCache == cache) {
-            DebugRenderTiming.end(DebugRenderTiming.Section.SHARED_RECIPES, sharedStart);
             return snapshot.recipes;
         }
         synchronized (JeiStructuresPlugin.class) {
@@ -139,14 +197,11 @@ public final class JeiStructuresPlugin implements IModPlugin {
     }
 
     private static List<StructureRecipe> buildRecipes(StructureIndexCache cache) {
-        long buildStart = DebugRenderTiming.start();
         List<StructureRecipe> recipes = new ArrayList<>();
         for (StructureIndexCache.StructureEntry entry : cache.structures) {
             recipes.add(new StructureRecipe(entry));
         }
-        List<StructureRecipe> result = List.copyOf(recipes);
-        DebugRenderTiming.end(DebugRenderTiming.Section.BUILD_RECIPES, buildStart, "recipes=" + result.size());
-        return result;
+        return List.copyOf(recipes);
     }
 
     private static List<StructureBiomeIcon> buildBiomeIngredients(StructureIndexCache cache) {
@@ -179,6 +234,7 @@ public final class JeiStructuresPlugin implements IModPlugin {
 
         private volatile CachedLookup cachedLookup;
         private volatile CompletableFuture<CachedLookup> warmingLookup;
+        private volatile List<StructureRecipe> warmingRecipes;
 
         private StructureRecipeLookupPlugin() {
         }
@@ -190,19 +246,25 @@ public final class JeiStructuresPlugin implements IModPlugin {
                     return;
                 }
                 CompletableFuture<CachedLookup> currentWarmup = warmingLookup;
-                if (currentWarmup == null || currentWarmup.isDone()) {
-                    warmingLookup = CompletableFuture.supplyAsync(
-                            () -> new CachedLookup(recipes, indexRecipes(recipes)),
-                            LOOKUP_WARMUP_EXECUTOR
-                    ).whenComplete((lookup, exception) -> {
-                        if (exception == null) {
-                            cachedLookup = lookup;
-                            JeiStructures.LOGGER.debug("Finished background structure recipe lookup warmup with {} recipes", recipes.size());
-                        } else {
-                            JeiStructures.LOGGER.error("Failed to prewarm structure recipe lookup", exception);
-                        }
-                    });
+                if (currentWarmup != null && !currentWarmup.isDone() && warmingRecipes == recipes) {
+                    return;
                 }
+                warmingRecipes = recipes;
+                warmingLookup = CompletableFuture.supplyAsync(
+                        () -> buildCachedLookup(recipes),
+                        LOOKUP_WARMUP_EXECUTOR
+                ).whenComplete((lookup, exception) -> {
+                    if (exception == null) {
+                        synchronized (this) {
+                            if (warmingRecipes == recipes) {
+                                cachedLookup = lookup;
+                            }
+                        }
+                        JeiStructures.LOGGER.debug("Finished background structure recipe lookup warmup with {} recipes", recipes.size());
+                    } else {
+                        JeiStructures.LOGGER.error("Failed to prewarm structure recipe lookup", exception);
+                    }
+                });
             }
         }
 
@@ -234,14 +296,18 @@ public final class JeiStructuresPlugin implements IModPlugin {
         }
 
         private List<StructureRecipe> getMatchedRecipes(ITypedIngredient<?> ingredient) {
-            long lookupStart = DebugRenderTiming.start();
             CachedLookup lookup = getLookup();
-            List<StructureRecipe> result = ingredient.getItemStack()
+            List<StructureRecipe> byItem = ingredient.getItemStack()
                     .map(ItemStack::getItem)
                     .map(lookup.recipesByItem::get)
                     .orElse(null);
-            DebugRenderTiming.end(DebugRenderTiming.Section.LOOKUP, lookupStart);
-            return result;
+            if (byItem != null) {
+                return byItem;
+            }
+            return ingredient.getIngredient(BiomeIngredient.INSTANCE)
+                    .map(StructureBiomeIcon::biomeId)
+                    .map(lookup.recipesByBiome::get)
+                    .orElse(null);
         }
 
         private CachedLookup getLookup() {
@@ -251,7 +317,7 @@ public final class JeiStructuresPlugin implements IModPlugin {
                 return snapshot;
             }
             CompletableFuture<CachedLookup> warmup = warmingLookup;
-            if (warmup != null) {
+            if (warmup != null && warmingRecipes == recipes) {
                 try {
                     snapshot = warmup.join();
                     if (snapshot.recipes == recipes) {
@@ -264,26 +330,34 @@ public final class JeiStructuresPlugin implements IModPlugin {
             synchronized (this) {
                 snapshot = cachedLookup;
                 if (snapshot == null || snapshot.recipes != recipes) {
-                    cachedLookup = new CachedLookup(recipes, indexRecipes(recipes));
+                    cachedLookup = buildCachedLookup(recipes);
                 }
                 return cachedLookup;
             }
         }
 
-        private static Map<Item, List<StructureRecipe>> indexRecipes(List<StructureRecipe> recipes) {
-            Map<Item, Set<StructureRecipe>> deduplicatedIndex = new IdentityHashMap<>();
+        private static CachedLookup buildCachedLookup(List<StructureRecipe> recipes) {
+            Map<Item, Set<StructureRecipe>> deduplicatedItemIndex = new IdentityHashMap<>();
+            Map<Identifier, Set<StructureRecipe>> deduplicatedBiomeIndex = new LinkedHashMap<>();
             for (int index = 0; index < recipes.size(); index++) {
                 StructureRecipe recipe = recipes.get(index);
-                addStacks(deduplicatedIndex, recipe.getLookupInputsForIndex(), recipe);
+                addStacks(deduplicatedItemIndex, recipe.getLookupInputsForIndex(), recipe);
+                for (Identifier biomeId : recipe.getLookupBiomeIdsForIndex()) {
+                    deduplicatedBiomeIndex.computeIfAbsent(biomeId, key -> new LinkedHashSet<>()).add(recipe);
+                }
                 if ((index + 1) % 32 == 0) {
                     LockSupport.parkNanos(1_000_000L);
                 }
             }
-            Map<Item, List<StructureRecipe>> index = new IdentityHashMap<>();
-            for (Map.Entry<Item, Set<StructureRecipe>> entry : deduplicatedIndex.entrySet()) {
-                index.put(entry.getKey(), List.copyOf(entry.getValue()));
+            Map<Item, List<StructureRecipe>> itemIndex = new IdentityHashMap<>();
+            for (Map.Entry<Item, Set<StructureRecipe>> entry : deduplicatedItemIndex.entrySet()) {
+                itemIndex.put(entry.getKey(), List.copyOf(entry.getValue()));
             }
-            return Collections.unmodifiableMap(index);
+            Map<Identifier, List<StructureRecipe>> biomeIndex = new LinkedHashMap<>();
+            for (Map.Entry<Identifier, Set<StructureRecipe>> entry : deduplicatedBiomeIndex.entrySet()) {
+                biomeIndex.put(entry.getKey(), List.copyOf(entry.getValue()));
+            }
+            return new CachedLookup(recipes, Collections.unmodifiableMap(itemIndex), Collections.unmodifiableMap(biomeIndex));
         }
 
         private static void addStacks(Map<Item, Set<StructureRecipe>> index, List<ItemStack> stacks, StructureRecipe recipe) {
@@ -292,7 +366,11 @@ public final class JeiStructuresPlugin implements IModPlugin {
             }
         }
 
-        private record CachedLookup(List<StructureRecipe> recipes, Map<Item, List<StructureRecipe>> recipesByItem) {
+        private record CachedLookup(
+                List<StructureRecipe> recipes,
+                Map<Item, List<StructureRecipe>> recipesByItem,
+                Map<Identifier, List<StructureRecipe>> recipesByBiome
+        ) {
         }
     }
 }

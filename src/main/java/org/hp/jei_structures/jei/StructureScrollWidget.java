@@ -1,14 +1,14 @@
 package org.hp.jei_structures.jei;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import mezz.jei.common.Internal;
-import mezz.jei.common.gui.elements.ScalableDrawable;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.inputs.IJeiInputHandler;
 import mezz.jei.api.gui.inputs.IJeiUserInput;
 import mezz.jei.api.gui.inputs.RecipeSlotUnderMouse;
 import mezz.jei.api.gui.widgets.ISlottedRecipeWidget;
+import mezz.jei.common.Internal;
+import mezz.jei.common.gui.elements.ScalableDrawable;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenPosition;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -54,7 +54,7 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         this.scrollbarBackground = Internal.getTextures().getScrollbarBackground();
         this.scrollbarMarker = Internal.getTextures().getScrollbarMarker();
         JeiStructures.LOGGER.debug(
-                "Registered structure recipe scroll widget: structure={}, slots={}, area={}x{}@{},{}; contents={}x{}@{},{}; scrollbar={}x{}@{},{}; contentHeight={}",
+                "Registered structure recipe scroll widget: structure={}, slots={}, area={}x{}@{},{}; contents={}x{}@{},{}; scrollbar={}x{}@{},{}",
                 recipe.getStructureId(),
                 this.contentSlots.size(),
                 this.area.width(),
@@ -98,8 +98,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
 
     @Override
     public void drawWidget(GuiGraphicsExtractor guiGraphics, double mouseX, double mouseY) {
-        DebugRenderTiming.frame(recipe, contentSlots.size());
-        long widgetStart = DebugRenderTiming.start();
         StructureRecipeCategory.drawPanel(guiGraphics, 0, 0, width, height);
         scrollbarBackground.draw(
                 guiGraphics,
@@ -129,15 +127,10 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         );
         poseStack.pushMatrix();
         poseStack.translate(0.0F, -scrollPixels);
-        long contentsStart = DebugRenderTiming.start();
         StructureRecipeCategory.drawScrollableContents(recipe, guiGraphics, 0, 0, scrollPixels, scrollPixels + height);
-        DebugRenderTiming.end(DebugRenderTiming.Section.CONTENTS, contentsStart);
-        long slotsStart = DebugRenderTiming.start();
         drawSlots(guiGraphics, scrollPixels);
-        DebugRenderTiming.end(DebugRenderTiming.Section.SLOTS, slotsStart);
         poseStack.popMatrix();
         guiGraphics.disableScissor();
-        DebugRenderTiming.end(DebugRenderTiming.Section.WIDGET, widgetStart);
     }
 
     @Override
@@ -145,7 +138,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         if (!isMouseOverContent(mouseX, mouseY)) {
             return;
         }
-        long tooltipStart = DebugRenderTiming.start();
         double adjustedMouseY = mouseY + getScrollPixels();
         for (IRecipeSlotDrawable slot : contentSlots) {
             if (slot.isMouseOver(mouseX, adjustedMouseY)) {
@@ -153,7 +145,6 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
                 break;
             }
         }
-        DebugRenderTiming.end(DebugRenderTiming.Section.TOOLTIP, tooltipStart);
     }
 
     @Override
@@ -194,13 +185,13 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
 
     @Override
     public boolean handleMouseScrolled(double mouseX, double mouseY, double scrollDeltaX, double scrollDeltaY) {
-        if (getHiddenAmount() > 0 && isMouseOverContent(mouseX, mouseY)) {
+        if (getHiddenAmount() > 0) {
             float scrollAmount = (float) (scrollDeltaY * 18.0D / Math.max(getContentHeight(), 1));
             scrollOffsetY = Mth.clamp(scrollOffsetY - scrollAmount, 0.0F, 1.0F);
             return true;
         }
         scrollOffsetY = 0.0F;
-        return false;
+        return true;
     }
 
     @Override
@@ -220,10 +211,11 @@ public final class StructureScrollWidget implements ISlottedRecipeWidget, IJeiIn
         for (int index = 0; index < slotCount; index++) {
             IRecipeSlotDrawable slot = contentSlots.get(index);
             StructureRecipeCategory.SlotPlacement placement = placements.get(index);
+            // 始终同步槽位坐标，避免屏外未绘制槽位残留在 (0, 0) 抢占鼠标悬停判定。
+            slot.setPosition(placement.x(), placement.y());
             if (!isSlotVisible(placement.y() - scrollPixels)) {
                 continue;
             }
-            slot.setPosition(placement.x(), placement.y());
             slot.draw(guiGraphics);
         }
     }
