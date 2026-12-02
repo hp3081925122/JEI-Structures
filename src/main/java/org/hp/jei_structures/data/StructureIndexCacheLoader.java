@@ -63,13 +63,64 @@ public final class StructureIndexCacheLoader {
         }
     }
 
-    public static void reload() {
-        synchronized (StructureIndexCacheLoader.class) {
-            StructureIndexCache cache = loadFromDisk();
-            Path sourcePath = getSourcePath();
-            cached = new CachedIndex(cache, sourcePath, getLastModifiedTime(sourcePath));
+    // 判断当前整合包是否已有采集过的结构信息（兼容旧版随整合包分发的成品缓存与本地 exports 采集记录）。
+    public static boolean hasCapturedStructureData() {
+        StructureIndexCache cache = load();
+        if (cache != null) {
+            if (cache.hasCapturedData) {
+                return true;
+            }
+            if (cache.structures != null) {
+                for (StructureIndexCache.StructureEntry entry : cache.structures) {
+                    if (entry == null) {
+                        continue;
+                    }
+                    if (hasExportLootBinding(entry.containers)
+                            || hasExportLootBinding(entry.suspiciousBlocks)
+                            || hasExportLootBinding(entry.manualLootBindings)) {
+                        return true;
+                    }
+                }
+            }
         }
-        notifyCacheUpdated();
+        return hasLocalExportJsonFiles(StructureBindingPaths.getExportsRoot());
+    }
+
+    private static boolean hasExportLootBinding(List<StructureIndexCache.LootBinding> bindings) {
+        if (bindings == null || bindings.isEmpty()) {
+            return false;
+        }
+        for (StructureIndexCache.LootBinding binding : bindings) {
+            if (binding != null && binding.templateId != null && binding.templateId.startsWith("exports:")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasLocalExportJsonFiles(Path root) {
+        if (root == null || !Files.isDirectory(root)) {
+            return false;
+        }
+        try (var paths = Files.walk(root)) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(".json"))
+                    .anyMatch(path -> isExportBindingPath(root, path));
+        } catch (Exception exception) {
+            JeiStructures.LOGGER.warn("Failed to inspect local structure export directory: {}", root, exception);
+            return false;
+        }
+    }
+
+    private static boolean isExportBindingPath(Path root, Path path) {
+        Path relative = root.relativize(path);
+        for (int index = 0; index < relative.getNameCount() - 1; index++) {
+            String segment = relative.getName(index).toString();
+            if ("structure_to_mobs".equals(segment) || "structure_loot_bindings".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static synchronized void writeExportedCache(StructureIndexCache cache) throws IOException {

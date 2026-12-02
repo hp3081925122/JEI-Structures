@@ -22,6 +22,7 @@ public final class StructureIndexCache implements Serializable {
 
     public int version = CURRENT_VERSION;
     public String generatedAt = "";
+    public boolean hasCapturedData = false;
     public List<StructureEntry> structures = new ArrayList<>();
     public Map<String, LootTableDetail> lootTableDetails = new LinkedHashMap<>();
 

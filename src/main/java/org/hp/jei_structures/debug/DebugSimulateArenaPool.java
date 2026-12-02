@@ -170,11 +170,6 @@ public final class DebugSimulateArenaPool {
         snapshotsByLevel.clear();
     }
 
-    public int getArenaChunkCount(ResourceKey<Level> dimensionKey) {
-        Set<ChunkPos> held = heldArenaChunksByLevel.get(dimensionKey);
-        return held != null ? held.size() : 0;
-    }
-
     private static void removeAllBlockEntitiesQuietly(LevelChunk chunk) {
         if (chunk == null) {
             return;

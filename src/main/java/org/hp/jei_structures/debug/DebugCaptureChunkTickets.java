@@ -222,9 +222,7 @@ public final class DebugCaptureChunkTickets {
         if (requireChunk) {
             future.whenComplete((result, throwable) -> server.execute(() -> accessor.jei_structures$getDistanceManager().removeTicket(LOCATE_TICKET, chunkPos, ticketLevel, chunkPos)));
         }
-        long jeiDebugWaitStart = System.nanoTime();
         Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure> result = awaitLocateFuture(future);
-        DebugLocateControl.recordChunkWait(System.nanoTime() - jeiDebugWaitStart);
         ChunkAccess chunk = result.left().orElse(null);
         if (chunk == null && requireChunk) {
             throw new IllegalStateException("Chunk not there when requested: " + result.right().orElse(null));

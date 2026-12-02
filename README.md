@@ -68,6 +68,18 @@ Stop the current capture task (collected results are still auto-exported):
 /jei_structures capture stop
 ```
 
+修改数据包（黑名单、特殊方块、特殊说明）或手动调整 `exports/` 后，不重新采集直接重新生成成品索引：
+
+Rebuild the final index after editing datapacks (blacklists, special blocks/info) or `exports/` without re-capturing:
+
+```mcfunction
+/jei_structures export
+```
+
+（默认防呆机制：若当前尚未采集过结构信息，执行 `/jei_structures export` 会自动转为执行 `/jei_structures capture all`，可在配置 `redirectExportToCaptureWhenUncaptured` 中关闭；未采集时的进服聊天提示可在配置 `hintUncapturedOnLogin` 中关闭。）
+
+(Default safeguard: if no structure data has been captured yet, running `/jei_structures export` automatically switches to `/jei_structures capture all`, configurable via `redirectExportToCaptureWhenUncaptured`; the login reminder can be toggled via `hintUncapturedOnLogin`.)
+
 ## 收集完成后 / After Collection
 
 采集完成或停止后，模组会自动把本次原始记录写入 `config/jei_structures/exports/<批次ID>/`，并自动合并所有批次生成 JEI / EMI 共用读取的最终成品索引文件：

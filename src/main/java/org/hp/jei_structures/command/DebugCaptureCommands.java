@@ -13,7 +13,7 @@ import org.hp.jei_structures.debug.DebugStructureCaptureSupport;
 import org.hp.jei_structures.debug.DebugStructureCaptureTypes;
 import org.hp.jei_structures.debug.DebugStructureSimulateCaptureManager;
 
-// 注册唯一的结构信息搜集与自动成品导出指令：/jei_structures capture。
+// 注册结构信息搜集与自动成品导出指令：/jei_structures capture。
 final class DebugCaptureCommands {
 
     private DebugCaptureCommands() {
@@ -69,6 +69,10 @@ final class DebugCaptureCommands {
         capture.then(Commands.literal("status").executes(DebugCaptureCommands::status));
         capture.then(Commands.literal("stop").executes(DebugCaptureCommands::stop));
         return capture;
+    }
+
+    static int startAllDefault(CommandContext<CommandSourceStack> context) {
+        return startAll(context, null, false, null, null);
     }
 
     private static int startAll(CommandContext<CommandSourceStack> context, ResourceLocation dimensionId, boolean skipReported, String excludedMod, ResourceLocation excludedDim) {

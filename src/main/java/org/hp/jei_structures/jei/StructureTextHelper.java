@@ -7,10 +7,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraftforge.registries.ForgeRegistries;
-import org.hp.jei_structures.data.StructureIndexCache;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 public final class StructureTextHelper {
 
@@ -142,33 +140,6 @@ public final class StructureTextHelper {
             return Component.translatable(translationKey);
         }
         return Component.literal(getFallbackName(biomeId));
-    }
-
-    public static String joinBiomeNames(List<String> biomeIds, int limit) {
-        return joinTranslated(biomeIds, limit, StructureTextHelper::getBiomeName);
-    }
-
-    public static String joinStructureNames(List<String> structureIds, int limit) {
-        return joinTranslated(structureIds, limit, StructureTextHelper::getStructureName);
-    }
-
-    public static String joinEntityNames(List<String> entityIds, int limit) {
-        return joinTranslated(entityIds, limit, StructureTextHelper::getEntityName);
-    }
-
-    public static String joinBlockNames(List<StructureIndexCache.LootBinding> bindings, int limit) {
-        if (bindings == null || bindings.isEmpty()) {
-            return "";
-        }
-        int safeLimit = Math.max(limit, 0);
-        if (safeLimit == 0) {
-            return "";
-        }
-        return bindings.stream()
-                .filter(binding -> binding != null)
-                .limit(safeLimit)
-                .map(binding -> getBlockName(binding.blockId))
-                .collect(Collectors.joining("、"));
     }
 
     public static String getEntityName(String entityId) {

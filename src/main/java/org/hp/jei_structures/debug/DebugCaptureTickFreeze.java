@@ -85,10 +85,6 @@ public final class DebugCaptureTickFreeze {
         wakeBlockTicks = null;
     }
 
-    public static boolean isWakeProbeActive() {
-        return wakeLevel != null && wakeBox != null;
-    }
-
     // 设置受事件保护的采集玩家，允许临时切回生存模式触发敌对检测而不受到伤害。
     public static void setProtectedPlayer(UUID playerId) {
         protectedPlayerId = playerId;

@@ -1,5 +1,10 @@
 package org.hp.jei_structures;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
@@ -7,6 +12,7 @@ import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -14,6 +20,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.hp.jei_structures.command.StructureExportCommands;
+import org.hp.jei_structures.config.JeiStructuresConfig;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
 import org.hp.jei_structures.debug.DebugCaptureChunkTickets;
@@ -75,6 +82,28 @@ public final class ForgeEvents {
         DebugCaptureOptimizationGuard.disable();
         DebugCaptureStallWatchdog.stop();
         DebugStructureCheckConcurrency.disable();
+    }
+
+    // 整合包尚未采集结构信息时，玩家进入世界统一提示执行采集指令（不限制权限，便于未开作弊的玩家另开测试档执行）。
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        if (!JeiStructuresConfig.hintUncapturedOnLogin() || StructureIndexCacheLoader.hasCapturedStructureData()) {
+            return;
+        }
+        Component commandComponent = Component.literal("/jei_structures capture all")
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.AQUA)
+                        .withUnderlined(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/jei_structures capture all"))
+                        .withHoverEvent(new HoverEvent(
+                                HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable("jei_structures.hint.uncaptured_command_hover")
+                        )));
+        player.sendSystemMessage(Component.translatable("jei_structures.hint.uncaptured_on_login", commandComponent)
+                .withStyle(ChatFormatting.YELLOW));
     }
 
     // 在自然生成流程结束前给生物写入可持久化的自然生成标记。

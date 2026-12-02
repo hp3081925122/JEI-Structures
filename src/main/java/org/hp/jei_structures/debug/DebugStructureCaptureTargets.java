@@ -26,8 +26,6 @@ import java.util.Set;
 
 public final class DebugStructureCaptureTargets {
 
-    private static final int DEFAULT_CAPTURE_ATTEMPTS = 1;
-
     private DebugStructureCaptureTargets() {
     }
 
@@ -87,7 +85,7 @@ public final class DebugStructureCaptureTargets {
                 );
                 continue;
             }
-            targets.add(new StructureTarget(entry, structureId, structure, DEFAULT_CAPTURE_ATTEMPTS, candidateLevels, candidateLevels.get(0)));
+            targets.add(new StructureTarget(entry, structureId, structure, candidateLevels, candidateLevels.get(0)));
         }
         targets.sort(Comparator
                 .comparing(StructureTarget::primaryLevel, levelComparator)
@@ -234,6 +232,6 @@ public final class DebugStructureCaptureTargets {
                 .thenComparing(levelKey -> levelKey.location().toString(), String.CASE_INSENSITIVE_ORDER);
     }
 
-    public record StructureTarget(StructureIndexCache.StructureEntry entry, ResourceLocation structureId, Structure structure, int attemptCount, List<ResourceKey<Level>> candidateLevels, ResourceKey<Level> primaryLevel) {
+    public record StructureTarget(StructureIndexCache.StructureEntry entry, ResourceLocation structureId, Structure structure, List<ResourceKey<Level>> candidateLevels, ResourceKey<Level> primaryLevel) {
     }
 }

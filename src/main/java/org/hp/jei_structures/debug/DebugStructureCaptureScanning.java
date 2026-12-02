@@ -5,15 +5,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.registries.ForgeRegistries;
-import org.hp.jei_structures.data.LootTableItemResolver;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,27 +49,6 @@ public final class DebugStructureCaptureScanning {
         return new MobSampleResult(sampled, Math.max(after - before, 0), after);
     }
 
-    public static LootBlockResult readLootBlock(BlockState state, BlockEntity blockEntity, LootTableItemResolver lootResolver) {
-        if (state == null || blockEntity == null) {
-            return null;
-        }
-        ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        if (blockId == null) {
-            return null;
-        }
-        var nbt = blockEntity.saveWithId();
-        String lootTableId = readLootTable(nbt);
-        if (lootTableId.isBlank()) {
-            return null;
-        }
-        LinkedHashSet<String> items = new LinkedHashSet<>();
-        ResourceLocation lootId = ResourceLocation.tryParse(lootTableId);
-        if (lootId != null && lootResolver != null) {
-            items.addAll(lootResolver.resolveLootItems(lootId));
-        }
-        return new LootBlockResult(blockId.toString(), lootTableId, Set.copyOf(items));
-    }
-
     public static List<BlockPos> collectLootPositions(net.minecraft.server.level.ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks) {
         if (level == null || box == null || placeChunks == null || placeChunks.isEmpty()) {
             return List.of();
@@ -101,9 +77,6 @@ public final class DebugStructureCaptureScanning {
     }
 
     public record MobSampleResult(int sampledLivingCount, int newMobCount, int totalMobCount) {
-    }
-
-    public record LootBlockResult(String blockId, String lootTableId, Set<String> items) {
     }
 
     public record ServerLevelContext(net.minecraft.server.level.ServerLevel level, java.util.function.Predicate<LivingEntity> playerPredicate) {

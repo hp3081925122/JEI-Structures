@@ -115,6 +115,8 @@ public final class StructureIndexExporter {
         applyExportBindings(entries, bindingData, lootResolver, blacklistData, specialInfoData);
         entries.sort(Comparator.comparing(entry -> entry.structureId));
         cache.structures = entries;
+        cache.hasCapturedData = !bindingData.getExportStructureToMobs().isEmpty()
+                || !bindingData.getExportStructureToLootBindings().isEmpty();
         JeiStructures.LOGGER.info(
                 "Structure scan completed. Exportable: {}, skipped: {}, imported export structures: {}",
                 entries.size(),

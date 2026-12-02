@@ -35,7 +35,9 @@ public final class DebugCaptureStallWatchdog {
     }
 
     public static void markProgress() {
-        lastProgressNanos = System.nanoTime();
+        if (watchdogThread != null) {
+            lastProgressNanos = System.nanoTime();
+        }
     }
 
     private static void run() {

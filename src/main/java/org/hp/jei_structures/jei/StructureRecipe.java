@@ -29,7 +29,6 @@ import java.util.function.Supplier;
 
 public final class StructureRecipe {
 
-    private static final int TITLE_HEIGHT = 15;
     private static final int TEXT_LINE_HEIGHT = 10;
     private static final int SECTION_SPACING = 8;
     private static final int COMPACT_SECTION_SPACING = 9;
@@ -63,35 +62,27 @@ public final class StructureRecipe {
     private static Map<net.minecraft.world.entity.EntityType<?>, Item> spawnEggsByType;
 
     private final ResourceLocation id;
-    private final StructureIndexCache.StructureEntry entry;
+    private final String structureId;
     private final Component displayName;
     private final List<ContentBlock> contentBlocks;
     private final Map<String, Supplier<List<Component>>> slotTooltips;
     private final Map<String, List<Component>> resolvedSlotTooltips = new ConcurrentHashMap<>();
-    private final ItemStack iconStack;
     private final List<ItemStack> lookupInputs;
-    private final List<ItemStack> lookupOutputs;
     private final Map<ContentBlock, BlockLayout> blockLayouts = new IdentityHashMap<>();
     private String layoutKey = "";
     private int mergedContentHeight = -1;
     private List<FormattedCharSequence> titleLines;
 
     public StructureRecipe(StructureIndexCache.StructureEntry entry) {
-        long copyStart = DebugRenderTiming.start();
-        this.entry = copyEntry(entry);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_COPY, copyStart);
-        long nameStart = DebugRenderTiming.start();
-        this.id = ResourceLocation.fromNamespaceAndPath(JeiStructures.MODID, sanitize(this.entry.structureId));
-        this.displayName = StructureTextHelper.getStructureComponent(this.entry.structureId);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_NAME, nameStart);
+        StructureIndexCache.StructureEntry sourceEntry = entry != null ? entry : new StructureIndexCache.StructureEntry();
+        String resolvedId = valueOrEmpty(sourceEntry.structureId);
+        this.structureId = resolvedId.isBlank() ? "unknown" : resolvedId;
+        this.id = ResourceLocation.fromNamespaceAndPath(JeiStructures.MODID, sanitize(this.structureId));
+        this.displayName = StructureTextHelper.getStructureComponent(this.structureId);
         LinkedHashMap<String, Supplier<List<Component>>> tooltipMap = new LinkedHashMap<>();
-        this.contentBlocks = List.copyOf(buildContentBlocks(tooltipMap));
+        this.contentBlocks = List.copyOf(buildContentBlocks(sourceEntry, tooltipMap));
         this.slotTooltips = Map.copyOf(tooltipMap);
-        long lookupStart = DebugRenderTiming.start();
-        this.iconStack = resolveIconStack();
         this.lookupInputs = buildLookupInputs();
-        this.lookupOutputs = List.copyOf(lookupInputs);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_LOOKUP, lookupStart);
     }
 
     synchronized BlockLayout getBlockLayout(ContentBlock block) {
@@ -138,27 +129,15 @@ public final class StructureRecipe {
 
     // 返回结构索引中的原始结构 ID，供当前结构追踪和页面打开流程使用。
     public String getStructureId() {
-        return entry.structureId;
-    }
-
-    public StructureIndexCache.StructureEntry getEntry() {
-        return copyEntry(entry);
+        return structureId;
     }
 
     public Component getDisplayName() {
         return displayName;
     }
 
-    public ItemStack getIconStack() {
-        return iconStack.copy();
-    }
-
     public List<ItemStack> getLookupInputs() {
         return copyStacks(lookupInputs);
-    }
-
-    public List<ItemStack> getLookupOutputs() {
-        return copyStacks(lookupOutputs);
     }
 
     public List<ContentBlock> getContentBlocks() {
@@ -174,10 +153,6 @@ public final class StructureRecipe {
             return List.of();
         }
         return resolvedSlotTooltips.computeIfAbsent(slotName, ignored -> List.copyOf(supplier.get()));
-    }
-
-    public int getTitleHeight() {
-        return TITLE_HEIGHT;
     }
 
     public int getWrapWidth() {
@@ -362,224 +337,17 @@ public final class StructureRecipe {
         return Map.copyOf(copies);
     }
 
-    private static StructureIndexCache.StructureEntry copyEntry(StructureIndexCache.StructureEntry entry) {
-        if (entry == null) {
-            StructureIndexCache.StructureEntry copy = new StructureIndexCache.StructureEntry();
-            copy.structureId = "unknown";
-            return copy;
-        }
-        StructureIndexCache.StructureEntry copy = new StructureIndexCache.StructureEntry();
-        copy.structureId = valueOrEmpty(entry.structureId);
-        copy.structureType = valueOrEmpty(entry.structureType);
-        copy.generationStep = valueOrEmpty(entry.generationStep);
-        copy.terrainAdjustment = valueOrEmpty(entry.terrainAdjustment);
-        copy.generationBiomes = copyStrings(entry.generationBiomes);
-        copy.resolvedGenerationBiomes = copyStrings(entry.resolvedGenerationBiomes);
-        copy.generationBiomeGroups = copyGenerationBiomeGroups(entry.generationBiomeGroups);
-        copy.generationBiomeDimensions = copyStringListMap(entry.generationBiomeDimensions);
-        copy.templateIds = copyStrings(entry.templateIds);
-        copy.spawnOverridesEntities = copyStrings(entry.spawnOverridesEntities);
-        copy.templateEntities = copyStrings(entry.templateEntities);
-        copy.spawnedEntities = copyStrings(entry.spawnedEntities);
-        copy.allMobEntityIds = copyStrings(entry.allMobEntityIds);
-        copy.allMobEggItemIds = copyStrings(entry.allMobEggItemIds);
-        copy.entityLootItems = copyStrings(entry.entityLootItems);
-        copy.containerLootItems = copyStrings(entry.containerLootItems);
-        copy.suspiciousLootItems = copyStrings(entry.suspiciousLootItems);
-        copy.allEntityLootItemIds = copyStrings(entry.allEntityLootItemIds);
-        copy.allContainerLootItemIds = copyStrings(entry.allContainerLootItemIds);
-        copy.allSuspiciousLootItemIds = copyStrings(entry.allSuspiciousLootItemIds);
-        copy.allLootItemIds = copyStrings(entry.allLootItemIds);
-        copy.specialDisplayBlocks = copyStrings(entry.specialDisplayBlocks);
-        copy.specialInfos = copySpecialInfos(entry.specialInfos);
-        copy.spawners = copySpawners(entry.spawners);
-        copy.containers = copyLootBindings(entry.containers);
-        copy.suspiciousBlocks = copyLootBindings(entry.suspiciousBlocks);
-        copy.manualLootBindings = copyLootBindings(entry.manualLootBindings);
-        return copy;
-    }
-
-    private static List<StructureIndexCache.GenerationBiomeGroup> copyGenerationBiomeGroups(List<StructureIndexCache.GenerationBiomeGroup> groups) {
-        if (groups == null || groups.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.GenerationBiomeGroup> copies = new ArrayList<>(groups.size());
-        for (StructureIndexCache.GenerationBiomeGroup group : groups) {
-            if (group == null) {
-                continue;
-            }
-            StructureIndexCache.GenerationBiomeGroup copy = new StructureIndexCache.GenerationBiomeGroup();
-            copy.selector = valueOrEmpty(group.selector);
-            copy.selectorType = valueOrEmpty(group.selectorType);
-            copy.resolvedBiomeIds = copyStrings(group.resolvedBiomeIds);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.SpecialInfoEntry> copySpecialInfos(List<StructureIndexCache.SpecialInfoEntry> specialInfos) {
-        if (specialInfos == null || specialInfos.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.SpecialInfoEntry> copies = new ArrayList<>(specialInfos.size());
-        for (StructureIndexCache.SpecialInfoEntry specialInfo : specialInfos) {
-            if (specialInfo == null) {
-                continue;
-            }
-            StructureIndexCache.SpecialInfoEntry copy = new StructureIndexCache.SpecialInfoEntry();
-            copy.targetType = valueOrEmpty(specialInfo.targetType);
-            copy.targetId = valueOrEmpty(specialInfo.targetId);
-            copy.translationKey = valueOrEmpty(specialInfo.translationKey);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.SpawnerEntry> copySpawners(List<StructureIndexCache.SpawnerEntry> spawners) {
-        if (spawners == null || spawners.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.SpawnerEntry> copies = new ArrayList<>(spawners.size());
-        for (StructureIndexCache.SpawnerEntry spawner : spawners) {
-            if (spawner == null) {
-                continue;
-            }
-            StructureIndexCache.SpawnerEntry copy = new StructureIndexCache.SpawnerEntry();
-            copy.templateId = valueOrEmpty(spawner.templateId);
-            copy.entityId = valueOrEmpty(spawner.entityId);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.LootBinding> copyLootBindings(List<StructureIndexCache.LootBinding> bindings) {
-        if (bindings == null || bindings.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.LootBinding> copies = new ArrayList<>(bindings.size());
-        for (StructureIndexCache.LootBinding binding : bindings) {
-            if (binding == null) {
-                continue;
-            }
-            StructureIndexCache.LootBinding copy = new StructureIndexCache.LootBinding();
-            copy.templateId = valueOrEmpty(binding.templateId);
-            copy.blockId = valueOrEmpty(binding.blockId);
-            copy.lootTableId = valueOrEmpty(binding.lootTableId);
-            copy.lootTableIds = copyStrings(binding.lootTableIds);
-            copy.storedItemIds = copyStrings(binding.storedItemIds);
-            copy.storedItemStacks = StructureIndexCache.copyItemStacks(binding.storedItemStacks);
-            copy.itemIds = copyStrings(binding.itemIds);
-            copy.lootTables = copyLootTableDetails(binding.lootTables);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.LootTableDetail> copyLootTableDetails(List<StructureIndexCache.LootTableDetail> details) {
-        if (details == null || details.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.LootTableDetail> copies = new ArrayList<>(details.size());
-        for (StructureIndexCache.LootTableDetail detail : details) {
-            if (detail == null) {
-                continue;
-            }
-            StructureIndexCache.LootTableDetail copy = new StructureIndexCache.LootTableDetail();
-            copy.lootTableId = valueOrEmpty(detail.lootTableId);
-            copy.entries = copyLootItemEntries(detail.entries);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.LootItemEntry> copyLootItemEntries(List<StructureIndexCache.LootItemEntry> entries) {
-        if (entries == null || entries.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.LootItemEntry> copies = new ArrayList<>(entries.size());
-        for (StructureIndexCache.LootItemEntry source : entries) {
-            if (source == null) {
-                continue;
-            }
-            StructureIndexCache.LootItemEntry copy = new StructureIndexCache.LootItemEntry();
-            copy.itemId = valueOrEmpty(source.itemId);
-            copy.tagSnbt = valueOrEmpty(source.tagSnbt);
-            copy.itemFunctions = copyStrings(source.itemFunctions);
-            copy.weight = source.weight;
-            copy.quality = source.quality;
-            copy.rollsText = valueOrEmpty(source.rollsText);
-            copy.bonusRollsText = valueOrEmpty(source.bonusRollsText);
-            copy.chanceText = valueOrEmpty(source.chanceText);
-            copy.countText = valueOrEmpty(source.countText);
-            copy.chanceNotes = copyLootTextEntries(source.chanceNotes);
-            copy.countNotes = copyLootTextEntries(source.countNotes);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<StructureIndexCache.LootTextEntry> copyLootTextEntries(List<StructureIndexCache.LootTextEntry> entries) {
-        if (entries == null || entries.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<StructureIndexCache.LootTextEntry> copies = new ArrayList<>(entries.size());
-        for (StructureIndexCache.LootTextEntry source : entries) {
-            if (source == null) {
-                continue;
-            }
-            StructureIndexCache.LootTextEntry copy = new StructureIndexCache.LootTextEntry();
-            copy.translationKey = valueOrEmpty(source.translationKey);
-            copy.args = copyStrings(source.args);
-            copies.add(copy);
-        }
-        return copies;
-    }
-
-    private static List<String> copyStrings(List<String> values) {
-        if (values == null || values.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<String> copies = new ArrayList<>(values.size());
-        for (String value : values) {
-            copies.add(valueOrEmpty(value));
-        }
-        return copies;
-    }
-
-    private static Map<String, List<String>> copyStringListMap(Map<String, List<String>> values) {
-        if (values == null || values.isEmpty()) {
-            return Map.of();
-        }
-        Map<String, List<String>> copies = new LinkedHashMap<>();
-        for (Map.Entry<String, List<String>> entry : values.entrySet()) {
-            if (entry.getKey() != null && !entry.getKey().isBlank()) {
-                copies.put(entry.getKey(), copyStrings(entry.getValue()));
-            }
-        }
-        return Map.copyOf(copies);
-    }
-
-    private List<ContentBlock> buildContentBlocks(Map<String, Supplier<List<Component>>> tooltipMap) {
+    private List<ContentBlock> buildContentBlocks(StructureIndexCache.StructureEntry entry, Map<String, Supplier<List<Component>>> tooltipMap) {
         List<ContentBlock> blocks = new ArrayList<>();
         int[] slotCounter = new int[]{0};
 
-        long generationStart = DebugRenderTiming.start();
-        addGenerationInfoBlock(blocks, tooltipMap, slotCounter);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_GENERATION, generationStart);
-        long specialStart = DebugRenderTiming.start();
-        addSpecialInfoBlock(blocks, tooltipMap, slotCounter);
-        addSpecialBlocksBlock(blocks, slotCounter);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_SPECIAL, specialStart);
-        long entitiesStart = DebugRenderTiming.start();
-        addStructureEntitiesBlock(blocks, slotCounter);
-        addEntityLootBlock(blocks, slotCounter);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_ENTITIES, entitiesStart);
-        long storedStart = DebugRenderTiming.start();
-        addStoredItemsBlocks(blocks, tooltipMap, slotCounter);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_STORED, storedStart);
-        long lootStart = DebugRenderTiming.start();
-        addBlockLootBlocks(blocks, tooltipMap, slotCounter);
-        DebugRenderTiming.end(DebugRenderTiming.Section.RECIPE_LOOT, lootStart);
+        addGenerationInfoBlock(entry, blocks, tooltipMap, slotCounter);
+        addSpecialInfoBlock(entry, blocks, tooltipMap, slotCounter);
+        addSpecialBlocksBlock(entry, blocks, slotCounter);
+        addStructureEntitiesBlock(entry, blocks, slotCounter);
+        addEntityLootBlock(entry, blocks, slotCounter);
+        addStoredItemsBlocks(entry, blocks, tooltipMap, slotCounter);
+        addBlockLootBlocks(entry, blocks, tooltipMap, slotCounter);
 
         if (blocks.isEmpty()) {
             blocks.add(ContentBlock.textOnly(
@@ -589,7 +357,7 @@ public final class StructureRecipe {
         return blocks;
     }
 
-    private void addGenerationInfoBlock(List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
+    private void addGenerationInfoBlock(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
         List<Component> lines = new ArrayList<>();
         lines.add(Component.translatable(
                 "jei_structures.generation_info.structure_type",
@@ -604,7 +372,7 @@ public final class StructureRecipe {
                 StructureTextHelper.getTerrainAdjustmentName(entry.terrainAdjustment)
         ));
 
-        List<GenerationBiomeSourceSummary> summaries = buildGenerationBiomeSourceSummaries();
+        List<GenerationBiomeSourceSummary> summaries = buildGenerationBiomeSourceSummaries(entry);
         if (summaries.isEmpty()) {
             lines.add(Component.translatable("jei_structures.generation_info.no_biomes").withStyle(ChatFormatting.DARK_GRAY));
         } else {
@@ -623,7 +391,7 @@ public final class StructureRecipe {
         }
 
         List<SlotDisplay> slots = new ArrayList<>();
-        for (GenerationBiomeDisplay display : buildGenerationBiomeDisplays()) {
+        for (GenerationBiomeDisplay display : buildGenerationBiomeDisplays(entry)) {
             String slotName = nextSlotName("generation_biome", slotCounter);
             slots.add(SlotDisplay.biome(display.icon(), slotName));
             List<Component> biomeTooltip = List.of(
@@ -639,7 +407,7 @@ public final class StructureRecipe {
         ));
     }
 
-    private List<GenerationBiomeSourceSummary> buildGenerationBiomeSourceSummaries() {
+    private List<GenerationBiomeSourceSummary> buildGenerationBiomeSourceSummaries(StructureIndexCache.StructureEntry entry) {
         List<GenerationBiomeSourceSummary> summaries = new ArrayList<>();
         if (entry.generationBiomeGroups != null && !entry.generationBiomeGroups.isEmpty()) {
             for (StructureIndexCache.GenerationBiomeGroup group : entry.generationBiomeGroups) {
@@ -667,7 +435,7 @@ public final class StructureRecipe {
         return summaries;
     }
 
-    private List<GenerationBiomeDisplay> buildGenerationBiomeDisplays() {
+    private List<GenerationBiomeDisplay> buildGenerationBiomeDisplays(StructureIndexCache.StructureEntry entry) {
         LinkedHashMap<String, LinkedHashSet<String>> sourcesByBiomeId = new LinkedHashMap<>();
         if (entry.generationBiomeGroups != null && !entry.generationBiomeGroups.isEmpty()) {
             for (StructureIndexCache.GenerationBiomeGroup group : entry.generationBiomeGroups) {
@@ -694,13 +462,14 @@ public final class StructureRecipe {
                 }
             }
         }
+        Map<String, List<String>> biomeDimensions = entry.generationBiomeDimensions != null ? entry.generationBiomeDimensions : Map.of();
         List<GenerationBiomeDisplay> displays = new ArrayList<>();
         for (Map.Entry<String, LinkedHashSet<String>> biomeEntry : sourcesByBiomeId.entrySet()) {
             ResourceLocation biomeId = ResourceLocation.tryParse(biomeEntry.getKey());
             if (biomeId == null) {
                 continue;
             }
-            List<String> dimensions = entry.generationBiomeDimensions.getOrDefault(biomeEntry.getKey(), List.of());
+            List<String> dimensions = biomeDimensions.getOrDefault(biomeEntry.getKey(), List.of());
             List<String> sources = new ArrayList<>(biomeEntry.getValue());
             displays.add(new GenerationBiomeDisplay(new StructureBiomeIcon(biomeId, dimensions, sources), sources));
         }
@@ -710,8 +479,8 @@ public final class StructureRecipe {
         return displays;
     }
 
-    private void addSpecialInfoBlock(List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
-        List<SpecialInfoDisplay> displays = buildSpecialInfoDisplays();
+    private void addSpecialInfoBlock(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
+        List<SpecialInfoDisplay> displays = buildSpecialInfoDisplays(entry);
         if (displays.isEmpty()) {
             return;
         }
@@ -729,7 +498,7 @@ public final class StructureRecipe {
         ));
     }
 
-    private void addSpecialBlocksBlock(List<ContentBlock> blocks, int[] slotCounter) {
+    private void addSpecialBlocksBlock(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, int[] slotCounter) {
         List<ItemStack> stacks = toItems(sortAndUnique(entry.specialDisplayBlocks, StructureTextHelper::getBlockName));
         if (stacks.isEmpty()) {
             return;
@@ -741,7 +510,7 @@ public final class StructureRecipe {
         ));
     }
 
-    private void addStructureEntitiesBlock(List<ContentBlock> blocks, int[] slotCounter) {
+    private void addStructureEntitiesBlock(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, int[] slotCounter) {
         List<ItemStack> entityStacks = toEntityItems(sortAndUnique(entry.allMobEntityIds, StructureTextHelper::getEntityName));
         if (entityStacks.isEmpty()) {
             return;
@@ -753,7 +522,7 @@ public final class StructureRecipe {
         ));
     }
 
-    private void addEntityLootBlock(List<ContentBlock> blocks, int[] slotCounter) {
+    private void addEntityLootBlock(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, int[] slotCounter) {
         List<ItemStack> lootStacks = toItems(sortAndUnique(entry.allEntityLootItemIds, StructureTextHelper::getItemName));
         if (lootStacks.isEmpty()) {
             return;
@@ -765,8 +534,8 @@ public final class StructureRecipe {
         ));
     }
 
-    private void addStoredItemsBlocks(List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
-        List<StoredItemsGroup> groups = buildStoredItemGroups();
+    private void addStoredItemsBlocks(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
+        List<StoredItemsGroup> groups = buildStoredItemGroups(entry);
         boolean first = true;
         for (StoredItemsGroup group : groups) {
             List<SlotDisplay> slots = new ArrayList<>();
@@ -802,10 +571,8 @@ public final class StructureRecipe {
         }
     }
 
-    private void addBlockLootBlocks(List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
-        long groupsStart = DebugRenderTiming.start();
-        List<BlockLootGroup> groups = buildBlockLootGroups();
-        DebugRenderTiming.end(DebugRenderTiming.Section.LOOT_GROUPS, groupsStart);
+    private void addBlockLootBlocks(StructureIndexCache.StructureEntry entry, List<ContentBlock> blocks, Map<String, Supplier<List<Component>>> tooltipMap, int[] slotCounter) {
+        List<BlockLootGroup> groups = buildBlockLootGroups(entry);
         boolean first = true;
         for (BlockLootGroup group : groups) {
             for (StructureIndexCache.LootTableDetail detail : group.lootTables()) {
@@ -813,22 +580,19 @@ public final class StructureRecipe {
                     continue;
                 }
                 List<SlotDisplay> slots = new ArrayList<>();
-                for (StructureIndexCache.LootItemEntry entry : detail.entries) {
-                    long stackStart = DebugRenderTiming.start();
-                    List<String> functions = getItemFunctions(entry);
-                    ItemStack stack = ItemStackDisplay.create(entry.itemId, entry.tagSnbt, functions);
-                    DebugRenderTiming.end(DebugRenderTiming.Section.LOOT_STACK, stackStart);
+                for (StructureIndexCache.LootItemEntry lootEntry : detail.entries) {
+                    if (lootEntry == null) {
+                        continue;
+                    }
+                    List<String> functions = getItemFunctions(lootEntry);
+                    ItemStack stack = ItemStackDisplay.create(lootEntry.itemId, lootEntry.tagSnbt, functions);
                     if (stack.isEmpty()) {
                         continue;
                     }
-                    long slotStart = DebugRenderTiming.start();
                     String slotName = nextSlotName("block_loot", slotCounter);
                     slots.add(SlotDisplay.item(RecipeIngredientRole.OUTPUT, stack, slotName));
-                    DebugRenderTiming.end(DebugRenderTiming.Section.LOOT_SLOT, slotStart);
-                    long tooltipStart = DebugRenderTiming.start();
                     String blockId = group.blockId();
-                    tooltipMap.put(slotName, () -> buildLootTooltip(blockId, detail, entry));
-                    DebugRenderTiming.end(DebugRenderTiming.Section.LOOT_TOOLTIP, tooltipStart);
+                    tooltipMap.put(slotName, () -> buildLootTooltip(blockId, detail, lootEntry));
                 }
                 if (slots.isEmpty()) {
                     continue;
@@ -839,7 +603,7 @@ public final class StructureRecipe {
                         StructureTextHelper.getBlockName(group.blockId()),
                         group.blockId()
                 ));
-                lines.add(Component.translatable("jei_structures.block_loot.loot_table", detail.lootTableId));
+                lines.add(Component.translatable("jei_structures.block_loot.loot_table", valueOrEmpty(detail.lootTableId)));
                 blocks.add(ContentBlock.combinedGroup(
                         first ? StructureTextHelper.component("jei_structures.section.block_loot_tables") : Component.empty(),
                         lines,
@@ -850,7 +614,7 @@ public final class StructureRecipe {
         }
     }
 
-    private List<SpecialInfoDisplay> buildSpecialInfoDisplays() {
+    private List<SpecialInfoDisplay> buildSpecialInfoDisplays(StructureIndexCache.StructureEntry entry) {
         if (entry.specialInfos == null || entry.specialInfos.isEmpty()) {
             return List.of();
         }
@@ -877,7 +641,7 @@ public final class StructureRecipe {
         return displays;
     }
 
-    private List<StoredItemsGroup> buildStoredItemGroups() {
+    private List<StoredItemsGroup> buildStoredItemGroups(StructureIndexCache.StructureEntry entry) {
         Map<String, LinkedHashMap<String, StructureIndexCache.ItemStackEntry>> grouped = new LinkedHashMap<>();
         addStoredItems(grouped, entry.containers);
         addStoredItems(grouped, entry.suspiciousBlocks);
@@ -895,7 +659,7 @@ public final class StructureRecipe {
         return groups;
     }
 
-    private List<BlockLootGroup> buildBlockLootGroups() {
+    private List<BlockLootGroup> buildBlockLootGroups(StructureIndexCache.StructureEntry entry) {
         LinkedHashMap<String, LinkedHashMap<String, StructureIndexCache.LootTableDetail>> grouped = new LinkedHashMap<>();
         addLootGroups(grouped, entry.containers);
         addLootGroups(grouped, entry.suspiciousBlocks);
@@ -903,7 +667,7 @@ public final class StructureRecipe {
         List<BlockLootGroup> groups = new ArrayList<>();
         for (Map.Entry<String, LinkedHashMap<String, StructureIndexCache.LootTableDetail>> blockEntry : grouped.entrySet()) {
             List<StructureIndexCache.LootTableDetail> details = new ArrayList<>(blockEntry.getValue().values());
-            details.sort(Comparator.comparing(detail -> detail.lootTableId, String.CASE_INSENSITIVE_ORDER));
+            details.sort(Comparator.comparing(detail -> valueOrEmpty(detail.lootTableId), String.CASE_INSENSITIVE_ORDER));
             groups.add(new BlockLootGroup(blockEntry.getKey(), details));
         }
         groups.sort(Comparator
@@ -961,7 +725,7 @@ public final class StructureRecipe {
                 if (detail == null || detail.lootTableId == null || detail.lootTableId.isBlank()) {
                     continue;
                 }
-                tables.putIfAbsent(detail.lootTableId, copyLootTableDetail(detail));
+                tables.putIfAbsent(detail.lootTableId, detail);
             }
         }
     }
@@ -988,13 +752,6 @@ public final class StructureRecipe {
             }
         }
         return unique.size();
-    }
-
-    private static StructureIndexCache.LootTableDetail copyLootTableDetail(StructureIndexCache.LootTableDetail detail) {
-        StructureIndexCache.LootTableDetail copy = new StructureIndexCache.LootTableDetail();
-        copy.lootTableId = valueOrEmpty(detail.lootTableId);
-        copy.entries = copyLootItemEntries(detail.entries);
-        return copy;
     }
 
     private List<Component> buildSpecialInfoTooltip(SpecialInfoDisplay display) {
@@ -1084,17 +841,6 @@ public final class StructureRecipe {
             case 4 -> Component.translatable(note.translationKey, args.get(0), args.get(1), args.get(2), args.get(3));
             default -> Component.translatable(note.translationKey, args.toArray());
         };
-    }
-
-    private ItemStack resolveIconStack() {
-        for (ContentBlock block : contentBlocks) {
-            for (SlotDisplay slot : block.slots()) {
-                if (slot.kind() == SlotKind.ITEM && slot.itemStack() != null && !slot.itemStack().isEmpty()) {
-                    return slot.itemStack().copy();
-                }
-            }
-        }
-        return StructureRecipeCategory.createStructureBlockStack();
     }
 
     private List<ItemStack> buildLookupInputs() {
@@ -1278,14 +1024,6 @@ public final class StructureRecipe {
 
         public int getWrappedLineCount(StructureRecipe recipe) {
             return recipe.getBlockLayout(this).wrappedLineCount();
-        }
-
-        public List<Component> getWrappedLines(StructureRecipe recipe) {
-            List<Component> wrappedLines = new ArrayList<>();
-            for (List<Component> wrappedGroup : getWrappedLineGroups(recipe)) {
-                wrappedLines.addAll(wrappedGroup);
-            }
-            return wrappedLines;
         }
 
         public List<List<Component>> getWrappedLineGroups(StructureRecipe recipe) {

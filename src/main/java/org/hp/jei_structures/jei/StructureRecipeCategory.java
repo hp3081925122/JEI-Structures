@@ -84,8 +84,6 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
 
     @Override
     public void setRecipe(IRecipeLayoutBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
-        long setRecipeStart = DebugRenderTiming.start();
-
         for (StructureRecipe.ContentBlock block : recipe.getContentBlocks()) {
             for (StructureRecipe.SlotDisplay slot : block.slots()) {
                 var slotBuilder = builder.addSlot(slot.role(), getCardContentInsetX(), 0)
@@ -105,37 +103,25 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             }
         }
 
-        List<ItemStack> lookupInputs = recipe.getLookupInputs();
-        if (!lookupInputs.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(lookupInputs);
+        List<ItemStack> lookupItems = recipe.getLookupInputs();
+        if (!lookupItems.isEmpty()) {
+            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(lookupItems);
+            builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).addItemStacks(lookupItems);
         }
-        List<ItemStack> lookupOutputs = recipe.getLookupOutputs();
-        if (!lookupOutputs.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).addItemStacks(lookupOutputs);
-        }
-        DebugRenderTiming.end(DebugRenderTiming.Section.SET_RECIPE, setRecipeStart, recipe.getStructureId() + " lookupInputs=" + lookupInputs.size());
     }
 
     @Override
     public void draw(StructureRecipe recipe, IRecipeSlotsView recipeSlotsView, GuiGraphics guiGraphics, double mouseX, double mouseY) {
-        long headerStart = DebugRenderTiming.start();
         drawFixedHeader(recipe, guiGraphics, CONTENT_X, getContentY(recipe));
-        DebugRenderTiming.end(DebugRenderTiming.Section.HEADER, headerStart);
     }
 
     @Override
     public void createRecipeExtras(mezz.jei.api.gui.widgets.IRecipeExtrasBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
-        long extrasStart = DebugRenderTiming.start();
         List<IRecipeSlotDrawable> contentSlots = builder.getRecipeSlots().getSlots();
         int contentY = getContentY(recipe);
         StructureScrollWidget widget = new StructureScrollWidget(recipe, CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY, contentSlots);
         builder.addSlottedWidget(widget, contentSlots);
         builder.addInputHandler(widget);
-        DebugRenderTiming.end(DebugRenderTiming.Section.CREATE_EXTRAS, extrasStart, recipe.getStructureId() + " slots=" + contentSlots.size());
-    }
-
-    static void drawScrollableContents(StructureRecipe recipe, GuiGraphics guiGraphics, int x, int y) {
-        drawScrollableContents(recipe, guiGraphics, x, y, Integer.MIN_VALUE, Integer.MAX_VALUE);
     }
 
     static void drawScrollableContents(StructureRecipe recipe, GuiGraphics guiGraphics, int x, int y, int visibleTop, int visibleBottom) {

@@ -7,7 +7,6 @@
   "refmap": "jei_structures.refmap.json",
   "mixins": [
     "BlockEntityTickFreezeMixin",
-    "ChunkAccessInhabitedFreezeMixin",
     "ChunkGeneratorFeatureSkipMixin",
     "ChunkGeneratorLocateCancelMixin",
     "ChunkMapAccessor",
@@ -27,8 +26,7 @@
     "ServerLevelTickFreezeMixin",
     "StructureCheckConcurrencyMixin",
     "StructureTemplatePaletteConcurrencyMixin",
-    "ThreadedLevelLightEngineCaptureMixin",
-    "WorldBorderFreezeMixin"
+    "ThreadedLevelLightEngineCaptureMixin"
   ],
   "client": [
     "emi.RecipeScreenMixin"

@@ -93,11 +93,9 @@ public final class DebugStructureSimulateCaptureManager {
 
     private static final DateTimeFormatter RUN_ID_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS");
     private static final int FALLBACK_LOCATE_RADIUS = 100;
-    private static final long FALLBACK_LOCATE_TIMEOUT_MILLIS = 25_000L;
     private static final int PROBE_CLUSTER_RADIUS = 6;
     private static final int QUICK_CENTER_PROBE_TICKS = 2;
     private static final long PROGRESS_LOG_INTERVAL_MILLIS = 5_000L;
-    private static final int MAX_PREFETCH_NON_ARENA = 4;
     private static final int MAX_PROBES_PER_HIGH_TRIGGER_TYPE = 6;
     private static final int MAX_PROBES_PER_NORMAL_TRIGGER_TYPE = 2;
     private static final int MIN_TICKS_BEFORE_EARLY_STOP = 4;
@@ -181,7 +179,7 @@ public final class DebugStructureSimulateCaptureManager {
             String excludedNamespace,
             ResourceLocation excludedDimensionId
     ) throws Exception {
-        if (activeSession != null || !DebugStructureCaptureCoordinator.canStartQuick()) {
+        if (activeSession != null) {
             return DebugStructureCaptureTypes.StartResult.busy();
         }
         MinecraftServer server = player.getServer();
@@ -193,8 +191,7 @@ public final class DebugStructureSimulateCaptureManager {
             return singleId != null ? DebugStructureCaptureTypes.StartResult.missing(singleId) : DebugStructureCaptureTypes.StartResult.empty();
         }
         activeSession = new Session(player, targets);
-        DebugStructureCaptureCoordinator.markQuickStarted();
-        return DebugStructureCaptureTypes.StartResult.started(activeSession.outputRoot, targets.size(), 1);
+        return DebugStructureCaptureTypes.StartResult.started(activeSession.outputRoot, targets.size());
     }
 
     public static synchronized DebugStructureCaptureTypes.StatusSnapshot getStatus() {
@@ -209,7 +206,7 @@ public final class DebugStructureSimulateCaptureManager {
             return DebugStructureCaptureTypes.StopResult.idle();
         }
         activeSession.stopRequested = true;
-        return DebugStructureCaptureTypes.StopResult.active(activeSession.outputRoot, activeSession.createTimingSnapshot());
+        return DebugStructureCaptureTypes.StopResult.active(activeSession.outputRoot);
     }
 
     public static synchronized void tick(MinecraftServer server) {
@@ -219,7 +216,6 @@ public final class DebugStructureSimulateCaptureManager {
         try {
             if (activeSession.tick(server)) {
                 activeSession = null;
-                DebugStructureCaptureCoordinator.markQuickStopped();
             }
         } catch (Exception exception) {
             JeiStructures.LOGGER.error("Simulated structure capture failed while ticking", exception);
@@ -229,7 +225,6 @@ public final class DebugStructureSimulateCaptureManager {
                 JeiStructures.LOGGER.error("Simulated structure capture failed while cleaning up", nested);
             } finally {
                 activeSession = null;
-                DebugStructureCaptureCoordinator.markQuickStopped();
             }
         }
     }
@@ -253,7 +248,6 @@ public final class DebugStructureSimulateCaptureManager {
                 JeiStructures.LOGGER.warn("Failed to shut down simulated capture worker pool on server stop", exception);
             }
         }
-        DebugStructureCaptureCoordinator.markQuickStopped();
     }
 
     private enum Phase {
@@ -678,9 +672,10 @@ public final class DebugStructureSimulateCaptureManager {
                 return;
             }
             long now = System.currentTimeMillis();
+            long timeoutMillis = JeiStructuresConfig.captureLocateTimeoutSeconds() * 1000L;
             for (AsyncLocateHandle handle : List.copyOf(activeFallbackTasks.values())) {
                 long runStart = handle.token().runStartMillis();
-                if (runStart <= 0L || now - runStart < FALLBACK_LOCATE_TIMEOUT_MILLIS) {
+                if (runStart <= 0L || now - runStart < timeoutMillis) {
                     continue;
                 }
                 if (activeFallbackTasks.remove(handle.requestId()) == null) {
@@ -720,7 +715,6 @@ public final class DebugStructureSimulateCaptureManager {
                 prefetchExternalQueues();
                 // 试验场区块复用命中且全部就绪时，跳过等待阶段直接进入放置与初扫。
                 int ready = DebugCaptureChunkTickets.countReadyChunks(next.level(), next.ticketChunks());
-                currentAttempt.loadedChunkCount = ready;
                 if (ready >= next.ticketChunks().size()) {
                     enterPhase(Phase.PLACE_AND_INITIAL_SCAN);
                 } else {
@@ -747,7 +741,6 @@ public final class DebugStructureSimulateCaptureManager {
                 currentAttempt.chunkLoadStartMillis = System.currentTimeMillis();
             }
             int ready = DebugCaptureChunkTickets.countReadyChunks(level, ticketChunks);
-            currentAttempt.loadedChunkCount = ready;
             if (ready < ticketChunks.size()) {
                 long elapsed = System.currentTimeMillis() - currentAttempt.chunkLoadStartMillis;
                 if (elapsed < JeiStructuresConfig.captureChunkLoadTimeoutSeconds() * 1000L) {
@@ -763,7 +756,7 @@ public final class DebugStructureSimulateCaptureManager {
                     }
                 } else {
                     releaseExternalTickets(currentPlanned);
-                    recordFailure(currentAttempt.target, "load_chunks", "chunk_load_timeout", level.dimension(), currentAttempt.box.getCenter());
+                    recordFailure(currentAttempt.target, "load_chunks", "chunk_load_timeout", level.dimension(), currentAttempt.activeBox.getCenter());
                     dimensionCaptureCompleted++;
                 }
                 currentPlanned = null;
@@ -1364,7 +1357,7 @@ public final class DebugStructureSimulateCaptureManager {
         }
 
         private void prefetchExternalQueues() {
-            int remaining = Math.min(MAX_PREFETCH_NON_ARENA, Math.max(1, JeiStructuresConfig.capturePrefetchStructures()));
+            int remaining = JeiStructuresConfig.capturePrefetchStructures();
             for (PlannedCapture planned : externalQueue) {
                 if (remaining <= 0) {
                     return;
@@ -1657,59 +1650,19 @@ public final class DebugStructureSimulateCaptureManager {
 
         private DebugStructureCaptureTypes.StatusSnapshot createStatusSnapshot() {
             String structureId = currentAttempt != null ? currentAttempt.target.structureId().toString() : "";
-            int idx = Math.min(completedStructureIds.size() + (currentAttempt != null ? 1 : 0), targets.size());
-            int loaded = currentAttempt != null ? currentAttempt.loadedChunkCount : 0;
-            int totalChunks = currentAttempt != null ? currentAttempt.ticketChunks.size() : 0;
-            long structSec = currentStructureStartMillis > 0L ? (System.currentTimeMillis() - currentStructureStartMillis) / 1000L : 0L;
             return new DebugStructureCaptureTypes.StatusSnapshot(
                     true,
                     structureId,
-                    idx,
-                    targets.size(),
                     completedStructureIds.size(),
                     targets.size(),
                     currentPhase.translationKey,
-                    currentAttempt != null ? currentAttempt.currentRoll : 1,
-                    rollsPerStructure,
-                    1,
-                    loaded,
-                    totalChunks,
                     currentDimensionKey != null ? currentDimensionKey.location().toString() : "",
                     currentDimensionIndex >= 0 ? currentDimensionIndex + 1 : 0,
                     orderedDimensions.size(),
-                    plannedCompleted,
-                    currentDimensionTargets.size(),
-                    plannedSucceeded,
-                    activePlanTasks.size() + activeFallbackTasks.size(),
-                    maxWorkers,
-                    "",
-                    0L,
                     dimensionCaptureCompleted,
                     dimensionCaptureTotal,
                     outputRoot,
-                    stopRequested,
-                    (System.currentTimeMillis() - sessionStartMillis) / 1000L,
-                    structSec
-            );
-        }
-
-        private DebugStructureCaptureTypes.TimingSnapshot createTimingSnapshot() {
-            long totalMs = Math.max(System.currentTimeMillis() - sessionStartMillis, 0L);
-            long accounted = planMillis + fallbackLocateMillis + loadChunksMillis + placeAndScanMillis + wakeProbeMillis + cleanupAndWriteMillis;
-            long otherMs = Math.max(totalMs - accounted, 0L);
-            return new DebugStructureCaptureTypes.TimingSnapshot(
-                    formatDuration(totalMs / 1000L),
-                    "00:00:00",
-                    formatDuration((planMillis + fallbackLocateMillis) / 1000L),
-                    formatDuration(placeAndScanMillis / 1000L),
-                    formatDuration(loadChunksMillis / 1000L),
-                    formatDuration(placeAndScanMillis / 1000L),
-                    formatDuration(wakeProbeMillis / 1000L),
-                    "00:00:00",
-                    formatDuration(cleanupAndWriteMillis / 1000L),
-                    formatDuration(cleanupAndWriteMillis / 1000L),
-                    formatDuration(otherMs / 1000L),
-                    0
+                    (System.currentTimeMillis() - sessionStartMillis) / 1000L
             );
         }
 
@@ -1847,12 +1800,10 @@ public final class DebugStructureSimulateCaptureManager {
         private int currentRoll = 1;
         private StructureStart activeStart;
         private BoundingBox activeBox;
-        private BoundingBox box;
         private List<ChunkPos> placeChunks;
         private List<ChunkPos> ticketChunks;
         private boolean chunkLoadStarted;
         private long chunkLoadStartMillis;
-        private int loadedChunkCount;
         private Set<String> mobsBeforeWake = Set.of();
         private final LinkedHashSet<String> wakeNewlyDiscovered = new LinkedHashSet<>();
         private List<ProbePoint> probePoints = List.of();
@@ -1870,7 +1821,6 @@ public final class DebugStructureSimulateCaptureManager {
             this.totalRolls = Math.max(totalRolls, 1);
             this.activeStart = start;
             this.activeBox = box;
-            this.box = box;
             this.placeChunks = placeChunks;
             this.ticketChunks = ticketChunks;
         }
@@ -1879,11 +1829,9 @@ public final class DebugStructureSimulateCaptureManager {
             this.currentRoll = nextRoll;
             this.activeStart = nextStart;
             this.activeBox = nextBox;
-            this.box = nextBox;
             this.placeChunks = nextPlaceChunks;
             this.ticketChunks = nextTicketChunks;
             this.chunkLoadStarted = false;
-            this.loadedChunkCount = 0;
             this.probePoints = List.of();
             this.probeIndex = 0;
             this.probeTicksRemaining = 0;
