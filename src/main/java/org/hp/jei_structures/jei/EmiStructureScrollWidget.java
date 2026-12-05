@@ -198,8 +198,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiScrolla
     }
 
     private void drawBiomeSlot(GuiGraphics guiGraphics, StructureBiomeIcon biome, int slotX, int slotY) {
-        guiGraphics.fill(slotX, slotY, slotX + SLOT_SIZE, slotY + SLOT_SIZE, 0xFF8B8B8B);
-        guiGraphics.fill(slotX + 1, slotY + 1, slotX + SLOT_SIZE - 1, slotY + SLOT_SIZE - 1, 0xFF373737);
+        PanelRenderer.drawSlotFrame(guiGraphics, slotX, slotY);
         guiGraphics.pose().pushPose();
         guiGraphics.pose().translate(slotX + 1, slotY + 1, 0.0F);
         BiomeIngredient.INSTANCE.render(guiGraphics, biome);
