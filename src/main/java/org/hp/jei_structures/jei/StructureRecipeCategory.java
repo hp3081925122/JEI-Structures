@@ -23,6 +23,8 @@ import org.hp.hpslib.jei.compat.JeiSlotCompat;
 import org.hp.hpslib.jei.widget.ScrollableSlotPanelWidget;
 import org.hp.hpslib.jei.widget.SlotPlacement;
 import org.hp.hpslib.layout.JeiLayout;
+import org.hp.hpslib.render.HpslibUiTheme;
+import org.hp.hpslib.render.PanelRenderer;
 import org.hp.jei_structures.JeiStructures;
 import org.jetbrains.annotations.Nullable;
 
@@ -51,6 +53,9 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
     private static final int CARD_MARGIN = 4;
     private static final int HEADER_DIVIDER_INSET = 12;
     private static final int CARD_CONTENT_INSET_X = 11;
+    private static final Identifier INNER_CARD_TEXTURE = Identifier.fromNamespaceAndPath(JeiStructures.MODID, "textures/gui/inner_card.png");
+    private static final int INNER_CARD_TEXTURE_SIZE = 16;
+    private static final int INNER_CARD_NINE_SLICE_BORDER = 2;
     private static final int TITLE_WRAP_WIDTH = CONTENT_WIDTH - SCROLLBAR_EXTRA_WIDTH - 4;
 
     public StructureRecipeCategory(IGuiHelper guiHelper) {
@@ -254,59 +259,78 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
     }
 
     private static int getTitleColor(StructureRecipe.ContentBlock block) {
-        return switch (block.blockType()) {
+        int fallback = switch (block.blockType()) {
             case SUMMARY -> 0xFF636363;
             case LEAD_DETAIL -> 0xFF151515;
             case TAIL -> 0xFF525252;
             case DEFAULT -> 0xFF5F5F5F;
         };
+        return HpslibUiTheme.current().resolveSectionTextColor(fallback);
     }
 
     private static int getTitleDividerColor(StructureRecipe.ContentBlock block) {
-        if (block.isMergedItemOnlyBlock()) {
-            return 0xFF686868;
+        boolean strong = block.isMergedItemOnlyBlock() || switch (block.blockType()) { case LEAD_DETAIL -> true; default -> false; };
+        Integer customSection = HpslibUiTheme.current().sectionTextColor();
+        if (customSection != null) {
+            return (customSection & 0x00FFFFFF) | (strong ? 0x60000000 : 0x38000000);
+        }
+        if (strong) {
+            return 0x58000000;
         }
         return switch (block.blockType()) {
-            case SUMMARY -> 0xFFD8D8D8;
-            case LEAD_DETAIL -> 0xFF686868;
-            case TAIL -> 0xFFD7D7D7;
-            case DEFAULT -> 0xFFECECEC;
+            case SUMMARY, TAIL -> 0x28000000;
+            default -> 0x1E000000;
         };
     }
 
     private static int getTextColor(StructureRecipe.ContentBlock block, int groupIndex) {
-        return switch (block.blockType()) {
+        int fallback = switch (block.blockType()) {
             case SUMMARY -> groupIndex < 2 ? 0xFF717171 : 0xFF929292;
             case LEAD_DETAIL -> groupIndex == 0 ? 0xFF0B0B0B : 0xFF131313;
             case TAIL -> 0xFF777777;
             case DEFAULT -> 0xFF646464;
         };
+        return HpslibUiTheme.current().resolveSectionTextColor(fallback);
     }
 
+    // 使用可被资源包替换的半透明九宫格卡片贴图；透明模式下跳过内卡片背景以保持完全通透。
     private static void drawInnerCard(GuiGraphicsExtractor guiGraphics, int x, int y, int width, int height) {
-        guiGraphics.fill(x, y, x + width, y + height, 0xFFFBFBFB);
-        guiGraphics.fill(x, y, x + width, y + 1, 0xFFFFFFFF);
-        guiGraphics.fill(x, y, x + 1, y + height, 0xFFFFFFFF);
-        guiGraphics.fill(x + width - 1, y, x + width, y + height, 0xFFD5D5D5);
-        guiGraphics.fill(x, y + height - 1, x + width, y + height, 0xFFD5D5D5);
+        if (HpslibUiTheme.current().panelBackgroundMode() == HpslibUiTheme.BackgroundMode.TRANSPARENT) {
+            return;
+        }
+        PanelRenderer.drawNineSlice(
+                guiGraphics,
+                INNER_CARD_TEXTURE,
+                x,
+                y,
+                width,
+                height,
+                INNER_CARD_TEXTURE_SIZE,
+                INNER_CARD_TEXTURE_SIZE,
+                INNER_CARD_NINE_SLICE_BORDER
+        );
     }
 
     static void drawFixedHeader(StructureRecipe recipe, GuiGraphicsExtractor guiGraphics, int x, int y) {
         Font font = Minecraft.getInstance().font;
+        HpslibUiTheme.PanelTheme theme = HpslibUiTheme.current();
+        int headerColor = theme.resolveHeaderTextColor(0xFF2A2A2A);
         List<FormattedCharSequence> titleLines = getTitleLines(recipe);
         int centerX = x + getContentRightEdge() / 2;
         int titleY = y - FIXED_TITLE_Y - (titleLines.size() - 1) * TITLE_LINE_HEIGHT + TITLE_CENTER_Y - font.lineHeight / 2;
         for (int index = 0; index < titleLines.size(); index++) {
             FormattedCharSequence line = titleLines.get(index);
-            guiGraphics.text(font, line, centerX - font.width(line) / 2, titleY + index * TITLE_LINE_HEIGHT, 0xFF2A2A2A, false);
+            guiGraphics.text(font, line, centerX - font.width(line) / 2, titleY + index * TITLE_LINE_HEIGHT, headerColor, false);
         }
         int dividerY = y - 1;
+        Integer customHeader = theme.headerTextColor();
+        int dividerColor = customHeader != null ? (customHeader & 0x00FFFFFF) | 0x40000000 : 0x30000000;
         guiGraphics.fill(
                 x + getCardContentInsetX() + HEADER_DIVIDER_INSET,
                 dividerY,
                 x + getContentRightEdge() - getCardContentInsetX() - HEADER_DIVIDER_INSET,
                 dividerY + 1,
-                0xFFDDDDDD
+                dividerColor
         );
     }
 

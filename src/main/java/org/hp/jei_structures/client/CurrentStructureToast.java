@@ -5,13 +5,20 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.components.toasts.ToastManager;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import org.hp.hpslib.render.PanelRenderer;
+import org.hp.jei_structures.JeiStructures;
 import org.hp.jei_structures.jei.StructureRecipeCategory;
 import org.hp.jei_structures.jei.StructureTextHelper;
 
 public final class CurrentStructureToast implements Toast {
 
+    private static final Identifier TOAST_BACKGROUND_TEXTURE =
+            Identifier.fromNamespaceAndPath(JeiStructures.MODID, "textures/gui/toast_background.png");
+    private static final int TOAST_TEXTURE_SIZE = 32;
+    private static final int TOAST_NINE_SLICE_BORDER = 4;
     private static final long DISPLAY_TIME_MS = 5000L;
     private static final int WIDTH = 180;
     private static final int TEXT_X = 35;
@@ -69,9 +76,18 @@ public final class CurrentStructureToast implements Toast {
         graphics.text(font, font.plainSubstrByWidth(text, TEXT_WIDTH - font.width("...")) + "...", x, y, color, false);
     }
 
+    // 使用可被资源包替换的九宫格贴图绘制结构提示 Toast 背景。
     private static void drawBackground(GuiGraphicsExtractor graphics) {
-        graphics.fill(0, 0, WIDTH, 32, 0xFF202020);
-        graphics.fill(2, 2, WIDTH - 2, 30, 0xFFE8E8E8);
-        graphics.fill(4, 4, WIDTH - 4, 28, 0xFFD7D7D7);
+        PanelRenderer.drawNineSlice(
+                graphics,
+                TOAST_BACKGROUND_TEXTURE,
+                0,
+                0,
+                WIDTH,
+                32,
+                TOAST_TEXTURE_SIZE,
+                TOAST_TEXTURE_SIZE,
+                TOAST_NINE_SLICE_BORDER
+        );
     }
 }
