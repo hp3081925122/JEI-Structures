@@ -30,6 +30,13 @@ side = "BOTH"
 [[dependencies."${mod_id}"]]
 modId = "jei"
 type = "required"
-versionRange = "[${jei_version},)"
+versionRange = "${jei_version_range}"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies."${mod_id}"]]
+modId = "hpslib"
+type = "required"
+versionRange = "${hpslib_version_range}"
 ordering = "AFTER"
 side = "CLIENT"

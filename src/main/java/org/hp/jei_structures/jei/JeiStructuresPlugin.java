@@ -75,14 +75,14 @@ public final class JeiStructuresPlugin implements IModPlugin {
 
     @Override
     public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
-        registration.addRecipeCatalyst(StructureRecipeCategory.createStructureBlockStack(), StructureRecipeCategory.TYPE);
+        StructureRecipeCategory.RECIPE_KEY.registerCatalyst(registration, StructureRecipeCategory.createStructureBlockStack());
     }
 
     @Override
     public void registerAdvanced(IAdvancedRegistration registration) {
         StructureRecipeLookupPlugin plugin = new StructureRecipeLookupPlugin();
         lookupPlugin = plugin;
-        registration.addTypedRecipeManagerPlugin(StructureRecipeCategory.TYPE, plugin);
+        StructureRecipeCategory.RECIPE_KEY.registerLookupPlugin(registration, plugin);
         JeiStructures.LOGGER.debug("Registered lazy structure recipe lookup plugin with {} recipes", getSharedRecipes().size());
     }
 
@@ -134,7 +134,7 @@ public final class JeiStructuresPlugin implements IModPlugin {
             }
             List<StructureRecipe> latestRecipes = getSharedRecipes();
             if (!latestRecipes.isEmpty()) {
-                currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.TYPE);
+                currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.RECIPE_KEY.raw());
             }
             StructureRecipeLookupPlugin plugin = lookupPlugin;
             if (plugin != null) {
