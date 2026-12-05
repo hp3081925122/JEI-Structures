@@ -2,31 +2,38 @@ package org.hp.jei_structures.jei;
 
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
-import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawablesView;
-import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
+import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
+import mezz.jei.api.gui.widgets.IRecipeExtrasBuilder;
 import mezz.jei.api.helpers.IGuiHelper;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.RecipeIngredientRole;
-import mezz.jei.api.recipe.RecipeType;
-import mezz.jei.api.recipe.category.IRecipeCategory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.hp.hpslib.jei.compat.AbstractJeiCategory;
+import org.hp.hpslib.jei.compat.JeiRecipeKey;
+import org.hp.hpslib.jei.compat.JeiSlotCompat;
+import org.hp.hpslib.jei.widget.ScrollableSlotPanelWidget;
+import org.hp.hpslib.jei.widget.SlotPlacement;
+import org.hp.hpslib.layout.JeiLayout;
 import org.hp.jei_structures.JeiStructures;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 
-public final class StructureRecipeCategory implements IRecipeCategory<StructureRecipe> {
+// 展示结构生物、战利品、生成群系与特殊信息的 JEI 分类页面。
+public final class StructureRecipeCategory extends AbstractJeiCategory<StructureRecipe> {
 
-    public static final RecipeType<StructureRecipe> TYPE = RecipeType.create(JeiStructures.MODID, "structure_index", StructureRecipe.class);
+    public static final JeiRecipeKey<StructureRecipe> RECIPE_KEY = JeiRecipeKey.create(JeiStructures.MODID, "structure_index", StructureRecipe.class);
 
     private static final int WIDTH = 204;
     private static final int MAX_HEIGHT = 202;
@@ -44,33 +51,15 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
     private static final int SCROLLBAR_EXTRA_WIDTH = 16;
     private static final int CARD_MARGIN = 4;
     private static final int HEADER_DIVIDER_INSET = 12;
-    private static final int HEADER_CONTENT_GAP = 6;
     private static final int CARD_CONTENT_INSET_X = 11;
     private static final int TITLE_WRAP_WIDTH = CONTENT_WIDTH - SCROLLBAR_EXTRA_WIDTH - 4;
 
-    private final IDrawable icon;
-
     public StructureRecipeCategory(IGuiHelper guiHelper) {
-        this.icon = guiHelper.createDrawableItemStack(createStructureBlockStack());
+        super(RECIPE_KEY, Component.translatable("jei_structures.category.structure_index"), guiHelper.createDrawableItemStack(createStructureBlockStack()));
     }
 
     public static ItemStack createStructureBlockStack() {
         return new ItemStack(Items.STRUCTURE_BLOCK);
-    }
-
-    @Override
-    public RecipeType<StructureRecipe> getRecipeType() {
-        return TYPE;
-    }
-
-    @Override
-    public Component getTitle() {
-        return Component.translatable("jei_structures.category.structure_index");
-    }
-
-    @Override
-    public IDrawable getIcon() {
-        return icon;
     }
 
     @Override
@@ -80,7 +69,12 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
 
     @Override
     public int getHeight() {
-        return JeiStructuresLayout.fitHeight(MAX_HEIGHT, MIN_HEIGHT);
+        return JeiLayout.fitHeight(MAX_HEIGHT, MIN_HEIGHT);
+    }
+
+    @Override
+    protected @Nullable ResourceLocation getRecipeId(StructureRecipe recipe) {
+        return recipe != null ? recipe.getId() : null;
     }
 
     @Override
@@ -96,7 +90,7 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
                             }
                         });
                 if (slot.kind() == StructureRecipe.SlotKind.ITEM) {
-                    slotBuilder.addItemStack(slot.itemStack());
+                    JeiSlotCompat.addItem(slotBuilder, slot.itemStack());
                 } else if (slot.kind() == StructureRecipe.SlotKind.BIOME && slot.biome() != null) {
                     slotBuilder.addIngredient(BiomeIngredient.INSTANCE, slot.biome())
                             .setCustomRenderer(BiomeIngredient.INSTANCE, BiomeIngredient.INSTANCE);
@@ -105,10 +99,8 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
         }
 
         List<ItemStack> lookupItems = recipe.getLookupInputs();
-        if (!lookupItems.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(lookupItems);
-            builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).addItemStacks(lookupItems);
-        }
+        JeiSlotCompat.addInvisibleItems(builder, RecipeIngredientRole.INPUT, lookupItems);
+        JeiSlotCompat.addInvisibleItems(builder, RecipeIngredientRole.OUTPUT, lookupItems);
     }
 
     @Override
@@ -117,7 +109,7 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
     }
 
     @Override
-    public void createRecipeExtras(mezz.jei.api.gui.widgets.IRecipeExtrasBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
+    public void createRecipeExtras(IRecipeExtrasBuilder builder, StructureRecipe recipe, IFocusGroup focuses) {
         IRecipeSlotDrawablesView recipeSlots = builder.getRecipeSlots();
         if (recipeSlots == null) {
             JeiStructures.LOGGER.debug("Skipped JEI structure recipe extras because recipe slots are unavailable for builder {}", builder.getClass().getName());
@@ -125,9 +117,13 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
         }
         List<IRecipeSlotDrawable> contentSlots = recipeSlots.getSlots();
         int contentY = getContentY(recipe);
-        StructureScrollWidget widget = new StructureScrollWidget(recipe, CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY, contentSlots);
-        builder.addSlottedWidget(widget, contentSlots);
-        builder.addInputHandler(widget);
+        ScrollableSlotPanelWidget.builder(CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY)
+                .contentHeight(recipe.getTotalContentHeight())
+                .slots(contentSlots, getSlotPlacements(recipe))
+                .contentDrawer((guiGraphics, visibleTop, visibleBottom) ->
+                        drawScrollableContents(recipe, guiGraphics, 0, 0, visibleTop, visibleBottom))
+                .build()
+                .register(builder, contentSlots);
     }
 
     static void drawScrollableContents(StructureRecipe recipe, GuiGraphics guiGraphics, int x, int y, int visibleTop, int visibleBottom) {
@@ -177,7 +173,6 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             }
             currentY += fullBlockHeight;
         }
-
     }
 
     static List<SlotPlacement> getSlotPlacements(StructureRecipe recipe) {
@@ -254,14 +249,6 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
         return CARD_MARGIN;
     }
 
-    static void drawPanel(GuiGraphics guiGraphics, int x, int y, int width, int height) {
-        guiGraphics.fill(x, y, x + width, y + height, 0xFFE3E3E3);
-        guiGraphics.fill(x, y, x + width, y + 1, 0xFFF8F8F8);
-        guiGraphics.fill(x, y, x + 1, y + height, 0xFFF8F8F8);
-        guiGraphics.fill(x + width - 1, y, x + width, y + height, 0xFF8A8A8A);
-        guiGraphics.fill(x, y + height - 1, x + width, y + height, 0xFF8A8A8A);
-    }
-
     private static int getTitleColor(StructureRecipe.ContentBlock block) {
         return switch (block.blockType()) {
             case SUMMARY -> 0xFF636363;
@@ -325,8 +312,5 @@ public final class StructureRecipeCategory implements IRecipeCategory<StructureR
             return 0xFF000000 | explicitColor;
         }
         return fallbackColor;
-    }
-
-    record SlotPlacement(int x, int y) {
     }
 }

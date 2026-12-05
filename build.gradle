@@ -74,7 +74,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly "mezz.jei:jei-${minecraft_version}-common:${jei_version}"
+    implementation "org.hp.hpslib:hpslib:${hpslib_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
     runtimeOnly "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
@@ -101,6 +101,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_authors            : mod_authors,
             mod_description        : mod_description,
             jei_version_range      : jei_version_range,
+            hpslib_version_range   : hpslib_version_range,
             emi_version_range      : emi_version_range,
     ]
 
