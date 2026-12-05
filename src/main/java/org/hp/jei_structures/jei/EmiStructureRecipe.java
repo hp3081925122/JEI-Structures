@@ -7,6 +7,7 @@ import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.widget.WidgetHolder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import org.hp.hpslib.layout.EmiLayout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +70,7 @@ public final class EmiStructureRecipe implements EmiRecipe {
 
     @Override
     public int getDisplayHeight() {
-        return Math.max(MIN_DISPLAY_HEIGHT, Math.min(MAX_DISPLAY_HEIGHT, EmiStructuresLayout.maxRecipeHeight()));
+        return EmiLayout.fitHeight(MAX_DISPLAY_HEIGHT, MIN_DISPLAY_HEIGHT);
     }
 
     @Override

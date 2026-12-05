@@ -70,17 +70,17 @@ public final class JeiStructuresPlugin implements IModPlugin {
     public void registerRecipes(IRecipeRegistration registration) {
         List<StructureRecipe> initialRecipes = getSharedRecipes();
         registeredJeiRecipes = initialRecipes;
-        registration.addRecipes(StructureRecipeCategory.TYPE, initialRecipes);
+        StructureRecipeCategory.RECIPE_KEY.registerRecipes(registration, initialRecipes);
     }
 
     @Override
     public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
-        registration.addRecipeCatalyst(StructureRecipeCategory.createStructureBlockStack(), StructureRecipeCategory.TYPE);
+        StructureRecipeCategory.RECIPE_KEY.registerCatalyst(registration, StructureRecipeCategory.createStructureBlockStack());
     }
 
     @Override
     public void registerAdvanced(IAdvancedRegistration registration) {
-        registration.addTypedRecipeManagerPlugin(StructureRecipeCategory.TYPE, new StructureRecipeLookupPlugin());
+        StructureRecipeCategory.RECIPE_KEY.registerLookupPlugin(registration, new StructureRecipeLookupPlugin());
     }
 
     // 保存 JEI 运行时对象并监听索引更新，确保采集自动导出后无需重启即可查看最新结构数据。
@@ -141,12 +141,12 @@ public final class JeiStructuresPlugin implements IModPlugin {
                 return;
             }
             if (previousRecipes != null && !previousRecipes.isEmpty()) {
-                currentRuntime.getRecipeManager().hideRecipes(StructureRecipeCategory.TYPE, previousRecipes);
+                currentRuntime.getRecipeManager().hideRecipes(StructureRecipeCategory.RECIPE_KEY.raw(), previousRecipes);
             }
             if (!latestRecipes.isEmpty()) {
-                currentRuntime.getRecipeManager().addRecipes(StructureRecipeCategory.TYPE, latestRecipes);
+                currentRuntime.getRecipeManager().addRecipes(StructureRecipeCategory.RECIPE_KEY.raw(), latestRecipes);
             }
-            currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.TYPE);
+            currentRuntime.getRecipeManager().unhideRecipeCategory(StructureRecipeCategory.RECIPE_KEY.raw());
             registeredJeiRecipes = latestRecipes;
             JeiStructures.LOGGER.info(
                     "Synchronized JEI structure recipes at runtime: hiddenOld={}, addedNew={}, addedBiomes={}",

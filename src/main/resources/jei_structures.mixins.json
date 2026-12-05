@@ -30,7 +30,6 @@
     "ThreadedLevelLightEngineCaptureMixin"
   ],
   "client": [
-    "emi.RecipeScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

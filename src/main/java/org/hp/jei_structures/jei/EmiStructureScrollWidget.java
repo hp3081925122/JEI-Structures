@@ -7,25 +7,24 @@ import dev.emi.emi.api.widget.Widget;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.network.chat.Component;
-import mezz.jei.common.Internal;
-import mezz.jei.common.gui.elements.DrawableNineSliceTexture;
-import mezz.jei.common.gui.textures.Textures;
-import mezz.jei.common.util.ImmutableRect2i;
+import org.hp.hpslib.emi.EmiScrollableWidget;
+import org.hp.hpslib.jei.widget.SlotPlacement;
+import org.hp.hpslib.render.JeiScrollbarAssets;
+import org.hp.hpslib.render.PanelRenderer;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.List;
 
-public final class EmiStructureScrollWidget extends Widget implements EmiStructureScrollableWidget {
+// 在 EMI 结构页面中展示固定标题、可滚动结构内容卡片、缓存槽位与自定义群系图标。
+public final class EmiStructureScrollWidget extends Widget implements EmiScrollableWidget {
 
-    private static final int SCROLLBAR_WIDTH = 14;
-    private static final int MIN_SCROLL_MARKER_HEIGHT = 14;
     private static final int SLOT_SIZE = 18;
 
     private final EmiStructureRecipe emiRecipe;
     private final StructureRecipe recipe;
     private final List<StructureRecipe.SlotDisplay> slots;
-    private final List<StructureRecipeCategory.SlotPlacement> placements;
+    private final List<SlotPlacement> placements;
     private final SlotWidget[] cachedItemSlots;
     private final int x;
     private final int y;
@@ -34,8 +33,6 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     private final int contentTop;
     private final int viewportHeight;
     private final int contentHeight;
-    private final DrawableNineSliceTexture scrollbarMarker;
-    private final DrawableNineSliceTexture scrollbarBackground;
     private int scrollOffset;
     private boolean draggingScrollbar;
     private int scrollbarGrabOffset;
@@ -53,9 +50,6 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         this.contentTop = StructureRecipeCategory.getContentY(recipe);
         this.viewportHeight = height - contentTop;
         this.contentHeight = Math.max(viewportHeight, recipe.getTotalContentHeight());
-        Textures textures = Internal.getTextures();
-        this.scrollbarMarker = textures.getScrollbarMarker();
-        this.scrollbarBackground = textures.getScrollbarBackground();
     }
 
     @Override
@@ -70,7 +64,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         int contentWidth = StructureRecipeCategory.getContentWidth();
         int contentViewportHeight = viewportHeight;
 
-        StructureRecipeCategory.drawPanel(guiGraphics, contentX, contentY, contentWidth, contentViewportHeight);
+        PanelRenderer.drawPanel(guiGraphics, contentX, contentY, contentWidth, contentViewportHeight);
         StructureRecipeCategory.drawFixedHeader(recipe, guiGraphics, contentX, contentY);
 
         Matrix4f matrix = guiGraphics.pose().last().pose();
@@ -115,9 +109,11 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     public boolean mouseClicked(int mouseX, int mouseY, int button) {
         if (button == 0 && getHiddenAmount() > 0 && isOverScrollbar(mouseX, mouseY)) {
             draggingScrollbar = true;
-            scrollbarGrabOffset = mouseY >= scrollbarThumbY() && mouseY < scrollbarThumbY() + scrollbarThumbHeight()
-                    ? mouseY - scrollbarThumbY()
-                    : scrollbarThumbHeight() / 2;
+            int thumbY = scrollbarThumbY();
+            int thumbHeight = scrollbarThumbHeight();
+            scrollbarGrabOffset = mouseY >= thumbY && mouseY < thumbY + thumbHeight
+                    ? mouseY - thumbY
+                    : thumbHeight / 2;
             updateScrollFromMouse(mouseY);
             return true;
         }
@@ -133,7 +129,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     }
 
     @Override
-    public boolean jeiStructures$mouseScrolled(int mouseX, int mouseY, double delta) {
+    public boolean hpslib$mouseScrolled(int mouseX, int mouseY, double delta) {
         if (!isOverContent(mouseX, mouseY) || getHiddenAmount() <= 0) {
             return false;
         }
@@ -142,7 +138,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     }
 
     @Override
-    public boolean jeiStructures$mouseDragged(int mouseX, int mouseY, int button, double dragX, double dragY) {
+    public boolean hpslib$mouseDragged(int mouseX, int mouseY, int button, double dragX, double dragY) {
         if (!draggingScrollbar || button != 0) {
             return false;
         }
@@ -151,7 +147,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
     }
 
     @Override
-    public boolean jeiStructures$mouseReleased(int mouseX, int mouseY, int button) {
+    public boolean hpslib$mouseReleased(int mouseX, int mouseY, int button) {
         if (!draggingScrollbar || button != 0) {
             return false;
         }
@@ -169,7 +165,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         guiGraphics.pose().translate(0.0F, -scrollOffset, 0.0F);
         for (int index = 0; index < slotCount; index++) {
             StructureRecipe.SlotDisplay display = slots.get(index);
-            StructureRecipeCategory.SlotPlacement placement = placements.get(index);
+            SlotPlacement placement = placements.get(index);
             int baseSlotX = x + StructureRecipeCategory.getContentX() + placement.x();
             int baseSlotY = y + contentTop + placement.y();
             if (!isSlotVisible(baseSlotY - scrollOffset)) {
@@ -189,7 +185,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         if (cached != null) {
             return cached;
         }
-        StructureRecipeCategory.SlotPlacement placement = placements.get(index);
+        SlotPlacement placement = placements.get(index);
         int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
         int slotY = y + contentTop + placement.y();
         SlotWidget slot = new SlotWidget(EmiStack.of(display.itemStack()), slotX, slotY).drawBack(true);
@@ -216,7 +212,7 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
         }
         int slotCount = Math.min(slots.size(), placements.size());
         for (int index = 0; index < slotCount; index++) {
-            StructureRecipeCategory.SlotPlacement placement = placements.get(index);
+            SlotPlacement placement = placements.get(index);
             int slotX = x + StructureRecipeCategory.getContentX() + placement.x();
             int slotY = y + contentTop + placement.y() - scrollOffset;
             if (isSlotVisible(slotY) && mouseX >= slotX && mouseX < slotX + SLOT_SIZE && mouseY >= slotY && mouseY < slotY + SLOT_SIZE) {
@@ -242,38 +238,36 @@ public final class EmiStructureScrollWidget extends Widget implements EmiStructu
 
     private void drawScrollbar(GuiGraphics guiGraphics) {
         int top = y + contentTop;
-        scrollbarBackground.draw(guiGraphics, new ImmutableRect2i(scrollbarX(), top, SCROLLBAR_WIDTH, viewportHeight));
-        scrollbarMarker.draw(guiGraphics, new ImmutableRect2i(scrollbarX() + 1, scrollbarThumbY(), SCROLLBAR_WIDTH - 2, scrollbarThumbHeight()));
+        int barX = scrollbarX();
+        JeiScrollbarAssets.drawScrollbarTrack(guiGraphics, barX, top, JeiScrollbarAssets.SCROLLBAR_WIDTH, viewportHeight);
+        JeiScrollbarAssets.drawScrollbarThumb(guiGraphics, barX + 1, scrollbarThumbY(), JeiScrollbarAssets.SCROLLBAR_WIDTH - 2, scrollbarThumbHeight());
     }
 
     private boolean isOverScrollbar(int mouseX, int mouseY) {
         int top = y + contentTop;
         return mouseX >= scrollbarX()
-                && mouseX < scrollbarX() + SCROLLBAR_WIDTH
+                && mouseX < scrollbarX() + JeiScrollbarAssets.SCROLLBAR_WIDTH
                 && mouseY >= top
                 && mouseY < top + viewportHeight;
     }
 
     private int scrollbarX() {
-        return x + StructureRecipeCategory.getContentX() + StructureRecipeCategory.getContentWidth() - SCROLLBAR_WIDTH;
-    }
-
-    private int scrollbarTrackHeight() {
-        return viewportHeight - 2;
+        return x + StructureRecipeCategory.getContentX() + StructureRecipeCategory.getContentWidth() - JeiScrollbarAssets.SCROLLBAR_WIDTH;
     }
 
     private int scrollbarThumbHeight() {
-        return Math.min(scrollbarTrackHeight(), Math.max(MIN_SCROLL_MARKER_HEIGHT, viewportHeight * scrollbarTrackHeight() / contentHeight));
+        return JeiScrollbarAssets.computeThumbHeight(viewportHeight, viewportHeight, contentHeight);
     }
 
     private int scrollbarThumbY() {
-        int trackY = y + contentTop + 1;
-        return trackY + scrollOffset * (scrollbarTrackHeight() - scrollbarThumbHeight()) / Math.max(1, getHiddenAmount());
+        int hidden = getHiddenAmount();
+        float ratio = hidden <= 0 ? 0.0F : scrollOffset / (float) hidden;
+        return JeiScrollbarAssets.computeThumbY(y + contentTop, viewportHeight, scrollbarThumbHeight(), ratio);
     }
 
     private void updateScrollFromMouse(int mouseY) {
         int trackY = y + contentTop + 1;
-        int availableTrack = Math.max(1, scrollbarTrackHeight() - scrollbarThumbHeight());
+        int availableTrack = Math.max(1, (viewportHeight - 2) - scrollbarThumbHeight());
         int thumbTop = clamp(mouseY - scrollbarGrabOffset, trackY, trackY + availableTrack);
         scrollOffset = clamp((thumbTop - trackY) * getHiddenAmount() / availableTrack, 0, getHiddenAmount());
     }
