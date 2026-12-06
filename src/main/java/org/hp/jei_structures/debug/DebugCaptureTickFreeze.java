@@ -1,5 +1,7 @@
 package org.hp.jei_structures.debug;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -28,6 +30,9 @@ public final class DebugCaptureTickFreeze {
     private static volatile UUID protectedPlayerId;
     private static volatile TickPace tickPace = TickPace.NORMAL;
     private static volatile boolean placingSimulatedStructure;
+    private static boolean insideFilteredProcessBlockInfos;
+    private static boolean trackingSimulatedDirtyChunks;
+    private static final LongOpenHashSet SIMULATED_DIRTY_CHUNKS = new LongOpenHashSet();
 
     private DebugCaptureTickFreeze() {
     }
@@ -41,6 +46,9 @@ public final class DebugCaptureTickFreeze {
         clearProtectedPlayer();
         tickPace = TickPace.NORMAL;
         placingSimulatedStructure = false;
+        insideFilteredProcessBlockInfos = false;
+        trackingSimulatedDirtyChunks = false;
+        SIMULATED_DIRTY_CHUNKS.clear();
         frozenThread = null;
     }
 
@@ -69,6 +77,46 @@ public final class DebugCaptureTickFreeze {
 
     public static boolean isPlacingSimulatedStructureOnServerThread() {
         return placingSimulatedStructure && isFrozenOnServerThread();
+    }
+
+    // 防止 StructureTemplate.processBlockInfos 前置包围盒裁切递归重入。
+    public static boolean isInsideFilteredProcessBlockInfos() {
+        return insideFilteredProcessBlockInfos;
+    }
+
+    public static void setInsideFilteredProcessBlockInfos(boolean inside) {
+        insideFilteredProcessBlockInfos = inside;
+    }
+
+    // 开启模拟结构的脏区块追踪，仅对真正被写入过方块的区块执行快照还原。
+    public static void beginSimulatedDirtyTracking() {
+        SIMULATED_DIRTY_CHUNKS.clear();
+        trackingSimulatedDirtyChunks = true;
+    }
+
+    public static boolean isTrackingSimulatedDirtyChunksOnServerThread() {
+        return trackingSimulatedDirtyChunks && isFrozenOnServerThread();
+    }
+
+    public static void markSimulatedDirtyChunk(long chunkPosLong) {
+        if (trackingSimulatedDirtyChunks && isFrozenOnServerThread()) {
+            SIMULATED_DIRTY_CHUNKS.add(chunkPosLong);
+        }
+    }
+
+    public static LongSet consumeSimulatedDirtyChunks() {
+        trackingSimulatedDirtyChunks = false;
+        if (SIMULATED_DIRTY_CHUNKS.isEmpty()) {
+            return LongSet.of();
+        }
+        LongOpenHashSet copy = new LongOpenHashSet(SIMULATED_DIRTY_CHUNKS);
+        SIMULATED_DIRTY_CHUNKS.clear();
+        return copy;
+    }
+
+    public static void clearSimulatedDirtyTracking() {
+        trackingSimulatedDirtyChunks = false;
+        SIMULATED_DIRTY_CHUNKS.clear();
     }
 
     // 进入模拟采集的局部唤醒窗口，仅放行目标结构包围盒内的时间、方块计划刻、方块实体与非自然实体。
