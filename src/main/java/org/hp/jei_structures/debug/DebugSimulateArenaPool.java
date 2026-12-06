@@ -104,8 +104,12 @@ public final class DebugSimulateArenaPool {
         }
     }
 
-    // 秒级还原被模拟放置改动过的区块：清实体、清计划刻、清方块实体、原地反序列化区块段并重算方块计数。
+    // 秒级还原被模拟放置改动过的区块：清实体、清计划刻、仅对真正发生方块写入的脏区块反序列化恢复，其余未改动区块仅清结构引用。
     public void restoreChunks(ServerLevel level, List<ChunkPos> chunks, BoundingBox box, boolean evictSnapshots) {
+        restoreChunks(level, chunks, null, box, evictSnapshots);
+    }
+
+    public void restoreChunks(ServerLevel level, List<ChunkPos> chunks, LongSet dirtyChunkKeys, BoundingBox box, boolean evictSnapshots) {
         if (level == null) {
             return;
         }
@@ -123,21 +127,38 @@ public final class DebugSimulateArenaPool {
             if (chunkPos == null) {
                 continue;
             }
+            long key = chunkPos.pack();
+            boolean dirty = dirtyChunkKeys == null || dirtyChunkKeys.contains(key);
             LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x(), chunkPos.z());
             if (chunk == null) {
-                continue;
-            }
-            removeAllBlockEntitiesQuietly(chunk);
-            long key = chunkPos.pack();
-            ChunkSnapshot snapshot = levelSnapshots != null ? levelSnapshots.get(key) : null;
-            if (snapshot != null) {
-                applySnapshot(chunk, snapshot);
-                if (evictSnapshots) {
+                if (evictSnapshots && levelSnapshots != null) {
                     levelSnapshots.remove(key);
                 }
+                continue;
+            }
+            ChunkSnapshot snapshot = levelSnapshots != null ? levelSnapshots.get(key) : null;
+            if (dirty) {
+                removeAllBlockEntitiesQuietly(chunk);
+                if (snapshot != null) {
+                    applySnapshot(chunk, snapshot);
+                } else {
+                    chunk.setAllStarts(Map.of());
+                    chunk.setAllReferences(Map.of());
+                }
             } else {
-                chunk.setAllStarts(Map.of());
-                chunk.setAllReferences(Map.of());
+                // 未写入方块的区块跳过区块段反序列化与重算，仅确保方块实体与结构引用干净。
+                if (!chunk.getBlockEntities().isEmpty()) {
+                    removeAllBlockEntitiesQuietly(chunk);
+                }
+                if (snapshot != null) {
+                    restoreStructureMetadataOnly(chunk, snapshot);
+                } else if (!chunk.getAllStarts().isEmpty() || !chunk.getAllReferences().isEmpty()) {
+                    chunk.setAllStarts(Map.of());
+                    chunk.setAllReferences(Map.of());
+                }
+            }
+            if (evictSnapshots && levelSnapshots != null) {
+                levelSnapshots.remove(key);
             }
             chunk.tryMarkSaved();
         }
@@ -242,12 +263,20 @@ public final class DebugSimulateArenaPool {
         for (Map.Entry<Heightmap.Types, long[]> entry : snapshot.heightmaps.entrySet()) {
             chunk.setHeightmap(entry.getKey(), entry.getValue().clone());
         }
-        chunk.setAllStarts(snapshot.starts);
-        Map<Structure, LongSet> restoredRefs = new HashMap<>();
-        for (Map.Entry<Structure, LongSet> entry : snapshot.references.entrySet()) {
-            restoredRefs.put(entry.getKey(), new LongOpenHashSet(entry.getValue()));
+        restoreStructureMetadataOnly(chunk, snapshot);
+    }
+
+    private static void restoreStructureMetadataOnly(LevelChunk chunk, ChunkSnapshot snapshot) {
+        if (!chunk.getAllStarts().isEmpty() || !snapshot.starts.isEmpty()) {
+            chunk.setAllStarts(snapshot.starts);
         }
-        chunk.setAllReferences(restoredRefs);
+        if (!chunk.getAllReferences().isEmpty() || !snapshot.references.isEmpty()) {
+            Map<Structure, LongSet> restoredRefs = new HashMap<>();
+            for (Map.Entry<Structure, LongSet> entry : snapshot.references.entrySet()) {
+                restoredRefs.put(entry.getKey(), new LongOpenHashSet(entry.getValue()));
+            }
+            chunk.setAllReferences(restoredRefs);
+        }
     }
 
     private record ChunkSnapshot(

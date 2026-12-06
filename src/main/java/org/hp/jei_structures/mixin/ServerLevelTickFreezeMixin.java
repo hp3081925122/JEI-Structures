@@ -1,13 +1,16 @@
 package org.hp.jei_structures.mixin;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.redstone.Orientation;
 import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -79,6 +82,28 @@ public abstract class ServerLevelTickFreezeMixin {
     // 模拟放置结构写方块期间跳过 PoiManager 异步登记，防止大量结构在试验场残留假 POI。
     @Inject(method = "updatePOIOnBlockStateChange", at = @At("HEAD"), cancellable = true, remap = false)
     private void jei_structures$skipSimulatedPoiUpdate(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    // 模拟放置结构写方块期间跳过邻居方块更新，对齐 WorldGenRegion 空实现并避免模板落块触发红石/落沙/跨区块联动卡顿。
+    @Inject(method = "updateNeighborsAt(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;)V", at = @At("HEAD"), cancellable = true, remap = false)
+    private void jei_structures$skipSimulatedUpdateNeighborsAt(BlockPos pos, Block sourceBlock, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    @Inject(method = "updateNeighborsAt(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;Lnet/minecraft/world/level/redstone/Orientation;)V", at = @At("HEAD"), cancellable = true, remap = false)
+    private void jei_structures$skipSimulatedUpdateNeighborsAtOriented(BlockPos pos, Block sourceBlock, @Nullable Orientation orientation, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    @Inject(method = "updateNeighborsAtExceptFromFacing(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;Lnet/minecraft/core/Direction;Lnet/minecraft/world/level/redstone/Orientation;)V", at = @At("HEAD"), cancellable = true, remap = false)
+    private void jei_structures$skipSimulatedUpdateNeighborsExcept(BlockPos pos, Block blockObject, Direction skipDirection, @Nullable Orientation orientation, CallbackInfo callbackInfo) {
         if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
             callbackInfo.cancel();
         }
