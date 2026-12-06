@@ -3,6 +3,7 @@ package org.hp.jei_structures.debug;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.datafixers.util.Pair;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -48,6 +49,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickContainerAccess;
@@ -99,6 +101,7 @@ public final class DebugStructureSimulateCaptureManager {
     private static final int FALLBACK_LOCATE_RADIUS = 100;
     private static final int PROBE_CLUSTER_RADIUS = 6;
     private static final int QUICK_CENTER_PROBE_TICKS = 2;
+    private static final int NORMAL_TRIGGER_PROBE_TICKS = 8;
     private static final long PROGRESS_LOG_INTERVAL_MILLIS = 5_000L;
     private static final int MAX_PROBES_PER_HIGH_TRIGGER_TYPE = 6;
     private static final int MAX_PROBES_PER_NORMAL_TRIGGER_TYPE = 2;
@@ -315,6 +318,7 @@ public final class DebugStructureSimulateCaptureManager {
         private final float basePitch;
         private final GameType originalGameMode;
         private final boolean playerWasInvulnerable;
+        private final boolean playerWasNoGravity;
         private final Difficulty originalDifficulty;
         private final boolean switchedDifficulty;
         private final long sessionStartMillis;
@@ -350,7 +354,6 @@ public final class DebugStructureSimulateCaptureManager {
         private ServerLevel previousPlayerHoldLevel;
         private ChunkPos previousPlayerHoldChunk;
         private boolean frozeTicks;
-        private boolean playerInProbeSurvival;
         private boolean recordingJoinedEntities;
 
         private Phase currentPhase = Phase.START_DIMENSION;
@@ -397,6 +400,7 @@ public final class DebugStructureSimulateCaptureManager {
             this.basePitch = player.getXRot();
             this.originalGameMode = player.gameMode.getGameModeForPlayer();
             this.playerWasInvulnerable = player.isInvulnerable();
+            this.playerWasNoGravity = player.isNoGravity();
             this.originalDifficulty = server.getWorldData().getDifficulty();
             if (this.originalDifficulty == Difficulty.PEACEFUL && JeiStructuresConfig.simTemporaryNormalDifficulty()) {
                 server.setDifficulty(Difficulty.NORMAL, true);
@@ -424,6 +428,10 @@ public final class DebugStructureSimulateCaptureManager {
             this.fallbackEnabled = JeiStructuresConfig.simFallbackToRealLocate();
 
             player.setInvulnerable(true);
+            player.setNoGravity(true);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0.0F;
+            DebugCaptureTickFreeze.setProtectedPlayer(this.playerId);
             DebugCaptureChunkTickets.clearCapturedChunks();
             DebugCaptureOptimizationGuard.enable(this.playerId);
             DebugStructureCheckConcurrency.enable();
@@ -467,6 +475,7 @@ public final class DebugStructureSimulateCaptureManager {
                 finish();
                 return true;
             }
+            pinCapturePlayerMotion();
             return switch (currentPhase) {
                 case START_DIMENSION -> tickStartDimension();
                 case PLAN_DIMENSION -> tickPlanDimension();
@@ -828,15 +837,16 @@ public final class DebugStructureSimulateCaptureManager {
                             box.maxZ()
                     );
                     currentAttempt.scanBox = fullColumnBox;
+                    // 先补齐世界生成期高度图（WORLD_SURFACE_WG / OCEAN_FLOOR_WG）再拍快照，后续复用试验场区块时无需重复克隆高度图。
+                    ensureWorldgenHeightmaps(level, currentAttempt.ticketChunks);
                     arenaPool.prepareAndSnapshotChunks(level, currentAttempt.ticketChunks, keepArena);
                     // 记录放置前既有方块实体坐标，防止整柱扫描混入原有地下洞穴/废弃矿井容器。
                     currentAttempt.preExistingBlockEntities = collectExistingBlockEntityPositions(level, currentAttempt.placeChunks);
                     // 放置前清空整柱范围内旧实体（水平半径 24 格），避免试验场地下与边缘游荡野怪混入结果。
                     arenaPool.discardNonPlayerEntities(level, fullColumnBox, 24);
-                    // 为已达 FULL 状态的区块补齐 WORLD_SURFACE_WG 与 OCEAN_FLOOR_WG，防止埋藏宝藏/雪屋/丛林神庙/沉船判定高度失败。
-                    ensureWorldgenHeightmaps(level, currentAttempt.ticketChunks);
                     // 先注册 StructureStart 与区块引用，确保放置期与唤醒期的 StructureManager 查询生效。
                     registerStructureInChunks(level, currentAttempt.target.structure(), start, currentAttempt.placeChunks);
+                    DebugCaptureTickFreeze.beginSimulatedDirtyTracking();
                     currentAttempt.placeChunkCursor = 0;
                     currentAttempt.placeRandom = RandomSource.create(level.getSeed() ^ ((long) currentAttempt.currentRoll * 0x517CC1B727220A95L) ^ start.getChunkPos().toLong());
                 } else {
@@ -867,13 +877,15 @@ public final class DebugStructureSimulateCaptureManager {
             teleportPlayerTo(level, centerPos);
 
             // 初次扫描：读取容器战利品表、存储物品、刷怪笼 NBT 实体以及放置期直接刷出的活体。
-            scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.aggregate);
+            currentAttempt.scannedBlockEntities.clear();
+            scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.scannedBlockEntities, false, currentAttempt.aggregate);
             captureAttemptLivingEntities(level, scanBox, isSimulatedPlacement ? 8 : 0);
             currentAttempt.mobsBeforeWake = new HashSet<>(currentAttempt.aggregate.mobIds);
 
             // 构建智能唤醒探针点列表（按 6 格聚类覆盖自定义方块实体、计划刻方块与特殊触发实体）。
             List<ProbePoint> probePoints = collectProbePoints(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities);
             currentAttempt.probePoints = probePoints;
+            currentAttempt.hadActiveTriggers = probePoints.stream().anyMatch(ProbePoint::isActiveTrigger);
             currentAttempt.probeIndex = 0;
             currentAttempt.probeTicksRemaining = 0;
             currentAttempt.activeProbePoint = null;
@@ -898,8 +910,8 @@ public final class DebugStructureSimulateCaptureManager {
             if (currentAttempt.probeTicksRemaining <= 0) {
                 if (currentAttempt.probeIndex >= currentAttempt.probePoints.size()) {
                     endWakeProbeWindow();
-                    // 唤醒后补扫一次战利品与生物，捕获延迟机关刷出的新宝箱与 Boss。
-                    scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.aggregate);
+                    // 唤醒后增量补扫战利品与生物，跳过未变动的原版静态方块实体，捕获延迟机关刷出的新宝箱与 Boss。
+                    scanBlockEntities(level, scanBox, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities, currentAttempt.scannedBlockEntities, true, currentAttempt.aggregate);
                     captureAttemptLivingEntities(level, scanBox, isSimulatedPlacement ? 16 : 0);
                     recordWakeDiscoveries();
                     enterPhase(Phase.CLEANUP_AND_WRITE);
@@ -910,9 +922,15 @@ public final class DebugStructureSimulateCaptureManager {
                 currentAttempt.probeElapsedTicks = 0;
                 currentAttempt.probeEarlyStopTriggered = false;
                 BlockPos standPos = resolveSafePos(level, point.pos().above());
-                teleportPlayerTo(level, standPos);
+                teleportPlayerIfFar(level, standPos, 9);
                 maintainProbePlayerVitals();
-                currentAttempt.probeTicksRemaining = point.isActiveTrigger() ? wakeProbeTicks : Math.min(QUICK_CENTER_PROBE_TICKS, wakeProbeTicks);
+                if (point.isHighPriority()) {
+                    currentAttempt.probeTicksRemaining = wakeProbeTicks;
+                } else if (point.isActiveTrigger()) {
+                    currentAttempt.probeTicksRemaining = Math.min(NORMAL_TRIGGER_PROBE_TICKS, wakeProbeTicks);
+                } else {
+                    currentAttempt.probeTicksRemaining = Math.min(QUICK_CENTER_PROBE_TICKS, wakeProbeTicks);
+                }
                 return false;
             }
 
@@ -947,7 +965,10 @@ public final class DebugStructureSimulateCaptureManager {
 
             if (isSimulatedPlacement) {
                 BoundingBox cleanupBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : currentAttempt.activeBox;
-                arenaPool.restoreChunks(level, currentAttempt.ticketChunks, cleanupBox, evictSnapshots);
+                LongSet dirtyChunks = DebugCaptureTickFreeze.consumeSimulatedDirtyChunks();
+                arenaPool.restoreChunks(level, currentAttempt.ticketChunks, dirtyChunks, cleanupBox, evictSnapshots);
+            } else {
+                DebugCaptureTickFreeze.clearSimulatedDirtyTracking();
             }
 
             // 如果配置了多轮 Roll 且属于试验场模拟，则用新种子再模拟一次合并去重。
@@ -1023,7 +1044,7 @@ public final class DebugStructureSimulateCaptureManager {
             }
         }
 
-        // 从已加载区块的运行期高度图镜像刷新世界生成期高度图（WORLD_SURFACE_WG / OCEAN_FLOOR_WG），确保原版依赖 *_WG 的结构可正常落块。
+        // 从已加载区块的运行期高度图补齐缺失的世界生成期高度图（WORLD_SURFACE_WG / OCEAN_FLOOR_WG），避免已就绪的试验场区块每轮重复克隆数组。
         private static void ensureWorldgenHeightmaps(ServerLevel level, List<ChunkPos> chunks) {
             if (level == null || chunks == null || chunks.isEmpty()) {
                 return;
@@ -1034,15 +1055,19 @@ public final class DebugStructureSimulateCaptureManager {
                     continue;
                 }
                 EnumSet<Heightmap.Types> missing = EnumSet.noneOf(Heightmap.Types.class);
-                if (chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE)) {
-                    chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE).getRawData().clone());
-                } else {
-                    missing.add(Heightmap.Types.WORLD_SURFACE_WG);
+                if (!chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE_WG)) {
+                    if (chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE)) {
+                        chunk.setHeightmap(Heightmap.Types.WORLD_SURFACE_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE).getRawData().clone());
+                    } else {
+                        missing.add(Heightmap.Types.WORLD_SURFACE_WG);
+                    }
                 }
-                if (chunk.hasPrimedHeightmap(Heightmap.Types.OCEAN_FLOOR)) {
-                    chunk.setHeightmap(Heightmap.Types.OCEAN_FLOOR_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR).getRawData().clone());
-                } else {
-                    missing.add(Heightmap.Types.OCEAN_FLOOR_WG);
+                if (!chunk.hasPrimedHeightmap(Heightmap.Types.OCEAN_FLOOR_WG)) {
+                    if (chunk.hasPrimedHeightmap(Heightmap.Types.OCEAN_FLOOR)) {
+                        chunk.setHeightmap(Heightmap.Types.OCEAN_FLOOR_WG, chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR).getRawData().clone());
+                    } else {
+                        missing.add(Heightmap.Types.OCEAN_FLOOR_WG);
+                    }
                 }
                 if (!missing.isEmpty()) {
                     Heightmap.primeHeightmaps(chunk, missing);
@@ -1089,7 +1114,15 @@ public final class DebugStructureSimulateCaptureManager {
             }
         }
 
-        private void scanBlockEntities(ServerLevel level, BoundingBox box, List<ChunkPos> placeChunks, Set<BlockPos> preExistingBlockEntities, StructureAggregate aggregate) {
+        private void scanBlockEntities(
+                ServerLevel level,
+                BoundingBox box,
+                List<ChunkPos> placeChunks,
+                Set<BlockPos> preExistingBlockEntities,
+                Map<BlockPos, BlockEntity> scannedBlockEntities,
+                boolean postWakeIncremental,
+                StructureAggregate aggregate
+        ) {
             List<BlockPos> positions = DebugStructureCaptureScanning.collectLootPositions(level, box, placeChunks);
             for (BlockPos pos : positions) {
                 if (preExistingBlockEntities != null && preExistingBlockEntities.contains(pos)) {
@@ -1098,6 +1131,15 @@ public final class DebugStructureSimulateCaptureManager {
                 BlockEntity blockEntity = level.getBlockEntity(pos);
                 if (blockEntity == null) {
                     continue;
+                }
+                if (postWakeIncremental && scannedBlockEntities != null && scannedBlockEntities.get(pos) == blockEntity) {
+                    ResourceLocation typeId = ForgeRegistries.BLOCK_ENTITY_TYPES.getKey(blockEntity.getType());
+                    if (!currentAttempt.hadActiveTriggers || (typeId != null && PASSIVE_VANILLA_BLOCK_ENTITIES.contains(typeId.toString()))) {
+                        continue;
+                    }
+                }
+                if (scannedBlockEntities != null) {
+                    scannedBlockEntities.put(pos, blockEntity);
                 }
                 BlockState state = level.getBlockState(pos);
                 ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
@@ -1236,7 +1278,7 @@ public final class DebugStructureSimulateCaptureManager {
                                 return;
                             }
                         }
-                        highPriorityTriggers.add(new ProbePoint(pos.immutable(), true, "tick:" + blockId, false, true));
+                        highPriorityTriggers.add(new ProbePoint(pos.immutable(), true, true, "tick:" + blockId, false, true));
                     });
                 }
                 // 2. 扫描具备服务端 BlockEntityTicker 的活跃方块实体（自动排除所有静态模组箱子/装饰方块实体）。
@@ -1261,10 +1303,11 @@ public final class DebugStructureSimulateCaptureManager {
                         continue;
                     }
                     String lower = idStr.toLowerCase(Locale.ROOT);
-                    ProbePoint candidate = new ProbePoint(pos.immutable(), true, "be:" + idStr, true, false);
-                    if (lower.contains("spawner") || lower.contains("boss") || lower.contains("altar")
+                    boolean isHighPriority = lower.contains("spawner") || lower.contains("boss") || lower.contains("altar")
                             || lower.contains("summon") || lower.contains("trigger") || lower.contains("egg")
-                            || lower.contains("statue") || lower.contains("nest") || lower.contains("core")) {
+                            || lower.contains("statue") || lower.contains("nest") || lower.contains("core");
+                    ProbePoint candidate = new ProbePoint(pos.immutable(), true, isHighPriority, "be:" + idStr, true, false);
+                    if (isHighPriority) {
                         highPriorityTriggers.add(candidate);
                     } else {
                         normalTriggers.add(candidate);
@@ -1287,11 +1330,11 @@ public final class DebugStructureSimulateCaptureManager {
             for (Entity entity : specialEntities) {
                 ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
                 String key = "ent:" + (entityId != null ? entityId : entity.getClass().getName());
-                highPriorityTriggers.add(new ProbePoint(entity.blockPosition().immutable(), true, key, false, false));
+                highPriorityTriggers.add(new ProbePoint(entity.blockPosition().immutable(), true, true, key, false, false));
             }
 
             if (highPriorityTriggers.isEmpty() && normalTriggers.isEmpty()) {
-                return List.of(new ProbePoint(box.getCenter(), false, "center", false, false));
+                return List.of(new ProbePoint(box.getCenter(), false, false, "center", false, false));
             }
 
             // 按 6 格半径贪心聚类（高优先级触发器优先），并限制同类装饰触发器代表点数量。
@@ -1330,13 +1373,15 @@ public final class DebugStructureSimulateCaptureManager {
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player != null) {
                 DebugCaptureTickFreeze.setProtectedPlayer(playerId);
+                // 会话期间保持生存模式并在结束时统一恢复，避免对数百个结构反复调用 setGameMode 触发能力包与事件风暴。
                 if (player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) {
                     player.setGameMode(GameType.SURVIVAL);
-                    playerInProbeSurvival = true;
                 }
-                player.getAbilities().invulnerable = false;
-                player.setInvulnerable(false);
-                player.onUpdateAbilities();
+                if (player.getAbilities().invulnerable || player.isInvulnerable()) {
+                    player.getAbilities().invulnerable = false;
+                    player.setInvulnerable(false);
+                    player.onUpdateAbilities();
+                }
                 maintainProbePlayerVitals();
             }
             DebugCaptureTickFreeze.enterWakeProbe(level, box.inflatedBy(6));
@@ -1346,18 +1391,17 @@ public final class DebugStructureSimulateCaptureManager {
             DebugCaptureTickFreeze.exitWakeProbe();
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player != null) {
-                if (playerInProbeSurvival) {
-                    player.setGameMode(originalGameMode);
-                    playerInProbeSurvival = false;
+                if (!player.isInvulnerable()) {
+                    player.setInvulnerable(true);
                 }
-                player.setInvulnerable(true);
-                player.getAbilities().invulnerable = originalGameMode == GameType.CREATIVE || originalGameMode == GameType.SPECTATOR;
-                player.onUpdateAbilities();
                 player.clearFire();
-                player.removeAllEffects();
-                player.setHealth(player.getMaxHealth());
+                if (!player.getActiveEffects().isEmpty()) {
+                    player.removeAllEffects();
+                }
+                if (player.getHealth() < player.getMaxHealth()) {
+                    player.setHealth(player.getMaxHealth());
+                }
             }
-            DebugCaptureTickFreeze.clearProtectedPlayer();
         }
 
         private void maintainProbePlayerVitals() {
@@ -1596,24 +1640,60 @@ public final class DebugStructureSimulateCaptureManager {
             return new BlockPos(targetPos.getX(), Mth.clamp(targetPos.getY(), minY, maxY), targetPos.getZ());
         }
 
+        private void teleportPlayerIfFar(ServerLevel level, BlockPos pos, double maxDistSq) {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            if (player == null || level == null || pos == null) {
+                return;
+            }
+            if (player.serverLevel() == level && player.blockPosition().distSqr(pos) <= maxDistSq) {
+                return;
+            }
+            teleportPlayerTo(level, pos);
+        }
+
         private void teleportPlayerTo(ServerLevel level, BlockPos pos) {
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player == null || level == null || pos == null) {
                 return;
             }
             ChunkPos targetChunk = new ChunkPos(pos);
-            DebugCaptureChunkTickets.addPlayerHoldTicket(level, targetChunk);
-            releasePreviousPlayerHold();
-            previousPlayerHoldLevel = playerHoldLevel;
-            previousPlayerHoldChunk = playerHoldChunk;
-            playerHoldLevel = level;
-            playerHoldChunk = targetChunk;
+            // 连续传送到同一区块时复用现有保活票据，避免原版票据去重后被 previousPlayerHold 误删导致玩家脚下区块瞬间卸载重生成。
+            boolean sameHoldChunk = playerHoldLevel == level && targetChunk.equals(playerHoldChunk);
+            if (!sameHoldChunk) {
+                DebugCaptureChunkTickets.addPlayerHoldTicket(level, targetChunk);
+                releasePreviousPlayerHold();
+                previousPlayerHoldLevel = playerHoldLevel;
+                previousPlayerHoldChunk = playerHoldChunk;
+                playerHoldLevel = level;
+                playerHoldChunk = targetChunk;
+            }
+            player.setDeltaMovement(Vec3.ZERO);
+            player.setNoGravity(true);
+            player.fallDistance = 0.0F;
             player.teleportTo(level, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, player.getYRot(), player.getXRot());
+        }
+
+        // 采集期间锁定玩家重力与位移速度，防止生存态下被重力/水流/击退带出保活区块触发 Forge 同步区块加载。
+        private void pinCapturePlayerMotion() {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            if (player == null) {
+                return;
+            }
+            if (!player.isNoGravity()) {
+                player.setNoGravity(true);
+            }
+            if (!player.getDeltaMovement().equals(Vec3.ZERO)) {
+                player.setDeltaMovement(Vec3.ZERO);
+            }
+            player.fallDistance = 0.0F;
         }
 
         private void releasePreviousPlayerHold() {
             if (previousPlayerHoldLevel != null && previousPlayerHoldChunk != null) {
-                DebugCaptureChunkTickets.removePlayerHoldTicket(previousPlayerHoldLevel, previousPlayerHoldChunk);
+                boolean sameAsCurrent = previousPlayerHoldLevel == playerHoldLevel && previousPlayerHoldChunk.equals(playerHoldChunk);
+                if (!sameAsCurrent) {
+                    DebugCaptureChunkTickets.removePlayerHoldTicket(previousPlayerHoldLevel, previousPlayerHoldChunk);
+                }
             }
             previousPlayerHoldLevel = null;
             previousPlayerHoldChunk = null;
@@ -1791,6 +1871,8 @@ public final class DebugStructureSimulateCaptureManager {
                 return;
             }
             endWakeProbeWindow();
+            DebugCaptureTickFreeze.clearProtectedPlayer();
+            DebugCaptureTickFreeze.clearSimulatedDirtyTracking();
             cancelAsyncTasks();
             workerExecutor.shutdownNow();
             releaseExternalTickets(currentPlanned);
@@ -1820,6 +1902,9 @@ public final class DebugStructureSimulateCaptureManager {
                 player.setGameMode(originalGameMode);
             }
             player.setInvulnerable(playerWasInvulnerable);
+            player.setNoGravity(playerWasNoGravity);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0.0F;
             player.getAbilities().invulnerable = originalGameMode == GameType.CREATIVE || originalGameMode == GameType.SPECTATOR;
             player.onUpdateAbilities();
             ServerLevel level = server.getLevel(playerLevelKey);
@@ -1946,7 +2031,7 @@ public final class DebugStructureSimulateCaptureManager {
         }
     }
 
-    private record ProbePoint(BlockPos pos, boolean isActiveTrigger, String triggerKey, boolean fromBlockEntity, boolean fromScheduledTick) {
+    private record ProbePoint(BlockPos pos, boolean isActiveTrigger, boolean isHighPriority, String triggerKey, boolean fromBlockEntity, boolean fromScheduledTick) {
     }
 
     private record AsyncTaskHandle(UUID taskId, StructureTarget target, Future<?> future) {
@@ -2033,6 +2118,8 @@ public final class DebugStructureSimulateCaptureManager {
         private RandomSource placeRandom;
         private BoundingBox scanBox;
         private Set<BlockPos> preExistingBlockEntities = Set.of();
+        private final Map<BlockPos, BlockEntity> scannedBlockEntities = new HashMap<>();
+        private boolean hadActiveTriggers;
         private Set<String> mobsBeforeWake = Set.of();
         private final LinkedHashSet<String> wakeNewlyDiscovered = new LinkedHashSet<>();
         private List<ProbePoint> probePoints = List.of();
@@ -2066,6 +2153,8 @@ public final class DebugStructureSimulateCaptureManager {
             this.placeRandom = null;
             this.scanBox = null;
             this.preExistingBlockEntities = Set.of();
+            this.scannedBlockEntities.clear();
+            this.hadActiveTriggers = false;
             this.probePoints = List.of();
             this.probeIndex = 0;
             this.probeTicksRemaining = 0;

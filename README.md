@@ -5,6 +5,7 @@ Browse every structure's **generation biomes & dimensions**, **mobs & bosses (wi
 ## Highlights
 
 - **One-Command Simulated Capture (`/jei_structures capture`)**: Reuses a compact simulated arena per dimension to place structures, scan containers/spawners/vaults, and run local wake probing to detect delayed or proximity-triggered bosses without exploring the entire world.
+- **High-Speed Capture**: In a Minecraft 1.20.1 Forge environment, capturing 500 structures takes only about 4 minutes.
 - **Auto-Export & Zero-Restart Hot Sync**: Automatically exports the compressed index to `config/jei_structures/structure_index.cache` when capture finishes or stops, and hot-syncs directly into JEI without restarting the client.
 - **Reverse Lookup Everything**: Press `R` / `U` on any item, spawn egg, or biome icon in JEI to find every structure containing it.
 - **In-Game Structure HUD & Hotkey**: Displays a toast when entering a structure; press `K` (configurable) to jump straight to that structure's JEI page.
@@ -72,6 +73,7 @@ config/jei_structures/structure_index.cache
 ## 核心特性
 
 - **一条指令模拟采集（`/jei_structures capture`）**：在各维度复用小型模拟试验场完成结构放置、容器/刷怪笼/宝库扫描与局部唤醒探测，精准捕获延迟唤醒或靠近触发的 Boss，无需全图跑图。
+- **高速结构采集**：在 Minecraft 1.20.1 Forge 环境下，采集 500 个结构信息仅需约 4 分钟。
 - **自动导出与不重启热同步**：采集完成或停止后自动生成压缩索引 `config/jei_structures/structure_index.cache`，无需移动文件、无需重启客户端即可在 JEI 中实时查看最新结果。
 - **全要素反查**：在 JEI 中对任意物品、刷怪蛋或群系图标按 `R` / `U`，即可反查所有关联结构。
 - **当前结构提示与快捷键**：进入结构时弹出提示，按 `K`（可自定义按键）一键打开当前结构的 JEI 索引页。

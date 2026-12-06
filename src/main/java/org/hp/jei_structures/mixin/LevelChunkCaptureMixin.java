@@ -1,0 +1,59 @@
+package org.hp.jei_structures.mixin;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.lighting.LightEngine;
+import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
+import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(LevelChunk.class)
+public abstract class LevelChunkCaptureMixin {
+
+    // 记录模拟放置与局部唤醒期间真正发生方块写入的区块坐标，还原快照时跳过未改动的缓冲区块。
+    @Inject(method = "setBlockState", at = @At("HEAD"))
+    private void jei_structures$trackSimulatedDirtyChunk(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> callbackInfo) {
+        if (DebugCaptureTickFreeze.isTrackingSimulatedDirtyChunksOnServerThread()) {
+            DebugCaptureTickFreeze.markSimulatedDirtyChunk(((LevelChunk) (Object) this).getPos().toLong());
+        }
+    }
+
+    // 模拟放置且开启跳光照时，跳过逐块光照属性比对与天空光高度表维护，省去无意义的光照元数据开销。
+    @Redirect(
+            method = "setBlockState",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/lighting/LightEngine;hasDifferentLightProperties(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)Z"
+            ),
+            require = 0
+    )
+    private boolean jei_structures$skipSimulatedLightPropertyCheck(BlockGetter level, BlockPos pos, BlockState oldState, BlockState newState) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread() && DebugCaptureOptimizationGuard.shouldSkipLighting()) {
+            return false;
+        }
+        return LightEngine.hasDifferentLightProperties(level, pos, oldState, newState);
+    }
+
+    // 模拟放置且开启跳光照时，跳过空段状态变更通知光照引擎。
+    @Redirect(
+            method = "setBlockState",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/lighting/LevelLightEngine;updateSectionStatus(Lnet/minecraft/core/BlockPos;Z)V"
+            ),
+            require = 0
+    )
+    private void jei_structures$skipSimulatedSectionLightStatus(LevelLightEngine lightEngine, BlockPos pos, boolean isEmpty) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread() && DebugCaptureOptimizationGuard.shouldSkipLighting()) {
+            return;
+        }
+        lightEngine.updateSectionStatus(pos, isEmpty);
+    }
+}

@@ -1,12 +1,14 @@
 package org.hp.jei_structures.mixin;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
@@ -80,6 +82,28 @@ public abstract class ServerLevelTickFreezeMixin {
     // 模拟放置结构写方块期间跳过 PoiManager 异步登记，防止 500+ 结构在试验场残留大量假 POI。
     @Inject(method = "onBlockStateChange", at = @At("HEAD"), cancellable = true)
     private void jei_structures$skipSimulatedPoiUpdate(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    // 模拟放置结构写方块期间跳过邻居方块更新，对齐 WorldGenRegion 空实现并避免模板落块触发红石/落沙/跨区块联动卡顿。
+    @Inject(method = "blockUpdated", at = @At("HEAD"), cancellable = true)
+    private void jei_structures$skipSimulatedBlockUpdated(BlockPos pos, Block block, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    @Inject(method = "updateNeighborsAt", at = @At("HEAD"), cancellable = true)
+    private void jei_structures$skipSimulatedUpdateNeighborsAt(BlockPos pos, Block block, CallbackInfo callbackInfo) {
+        if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
+            callbackInfo.cancel();
+        }
+    }
+
+    @Inject(method = "updateNeighborsAtExceptFromFacing", at = @At("HEAD"), cancellable = true)
+    private void jei_structures$skipSimulatedUpdateNeighborsExcept(BlockPos pos, Block block, Direction skipSide, CallbackInfo callbackInfo) {
         if (DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread()) {
             callbackInfo.cancel();
         }

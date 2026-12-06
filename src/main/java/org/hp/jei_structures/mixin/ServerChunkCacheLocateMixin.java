@@ -29,8 +29,8 @@ public abstract class ServerChunkCacheLocateMixin {
 
     @Inject(method = "getChunk(IILnet/minecraft/world/level/chunk/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;", at = @At("HEAD"), cancellable = true)
     private void jei_structures$getChunkForLocate(int x, int z, ChunkStatus status, boolean requireChunk, CallbackInfoReturnable<ChunkAccess> callbackInfo) {
-        if (!DebugLocateControl.isLocateThread()) {
-            DebugCaptureChunkTickets.logMainThreadSyncLoad((ServerChunkCache) (Object) this, x, z, status, requireChunk);
+        // 主线程热路径直接返回，避免每次 getBlockState/setBlock 额外触发 ThreadLocal 读取与二次 getChunkNow 查表。
+        if (Thread.currentThread() == this.mainThread || !DebugLocateControl.isLocateThread()) {
             return;
         }
         callbackInfo.setReturnValue(DebugCaptureChunkTickets.getChunkForLocate((ServerChunkCache) (Object) this, x, z, status, requireChunk));
