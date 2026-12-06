@@ -13,6 +13,8 @@
     "ChunkMapCaptureSyncMixin",
     "ChunkStatusTasksSpawnSkipMixin",
     "EndDragonFightFreezeMixin",
+    "LevelCaptureMixin",
+    "LevelChunkCaptureMixin",
     "LevelTicksFreezeMixin",
     "LivingEntityPushFreezeMixin",
     "MinecraftServerSprintMixin",
@@ -24,6 +26,7 @@
     "ServerGamePacketListenerCaptureSyncMixin",
     "ServerLevelTickFreezeMixin",
     "StructureCheckConcurrencyMixin",
+    "StructureTemplateCaptureMixin",
     "StructureTemplatePaletteConcurrencyMixin",
     "ThreadedLevelLightEngineCaptureMixin"
   ],
