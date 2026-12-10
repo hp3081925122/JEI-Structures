@@ -121,6 +121,9 @@ public final class ForgeEvents {
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide()) {
+            return;
+        }
         DebugStructureSimulateCaptureManager.recordJoinedEntity(event.getEntity(), event.getLevel());
     }
 
