@@ -4,13 +4,17 @@ import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.widget.Bounds;
 import dev.emi.emi.api.widget.SlotWidget;
 import dev.emi.emi.api.widget.Widget;
+import dev.emi.emi.screen.RecipeScreen;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.network.chat.Component;
 import org.hp.hpslib.emi.EmiScrollableWidget;
 import org.hp.hpslib.jei.widget.SlotPlacement;
 import org.hp.hpslib.render.JeiScrollbarAssets;
 import org.hp.hpslib.render.PanelRenderer;
+import org.hp.jei_structures.client.preview.StructurePreviewSidePanel;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
@@ -20,6 +24,8 @@ import java.util.List;
 public final class EmiStructureScrollWidget extends Widget implements EmiScrollableWidget {
 
     private static final int SLOT_SIZE = 18;
+    private static final int EMI_TOP_TAB_HEIGHT = 26;
+    private static final int EMI_FALLBACK_LEFT_MARGIN = 8;
 
     private final EmiStructureRecipe emiRecipe;
     private final StructureRecipe recipe;
@@ -87,6 +93,38 @@ public final class EmiStructureScrollWidget extends Widget implements EmiScrolla
         drawSlots(guiGraphics, mouseX, mouseY, delta);
         guiGraphics.disableScissor();
         drawScrollbar(guiGraphics);
+        renderEmiSidePreview(guiGraphics, screenX, screenY, mouseX, mouseY);
+    }
+
+    // 在 EMI 主窗体左侧外挂绘制结构外观预览框，并紧接同步给 EMI 侧边栏避让计算。
+    private void renderEmiSidePreview(GuiGraphics guiGraphics, int screenX, int screenY, int localMouseX, int localMouseY) {
+        Minecraft minecraft = Minecraft.getInstance();
+        Screen currentScreen = minecraft != null ? minecraft.screen : null;
+        if (currentScreen == null) {
+            return;
+        }
+        int anchorLeft;
+        int anchorTop;
+        if (currentScreen instanceof RecipeScreen recipeScreen) {
+            Bounds screenBounds = recipeScreen.getBounds();
+            anchorLeft = screenBounds.x();
+            anchorTop = screenBounds.y() + EMI_TOP_TAB_HEIGHT;
+        } else {
+            anchorLeft = screenX + x - EMI_FALLBACK_LEFT_MARGIN;
+            anchorTop = screenY + y;
+        }
+        StructurePreviewSidePanel.renderInlineForEmi(
+                guiGraphics,
+                currentScreen,
+                recipe,
+                screenX,
+                screenY,
+                anchorLeft,
+                anchorTop,
+                screenY + y,
+                screenX + localMouseX,
+                screenY + localMouseY
+        );
     }
 
     @Override

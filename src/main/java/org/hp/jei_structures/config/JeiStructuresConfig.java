@@ -19,6 +19,8 @@ public final class JeiStructuresConfig {
     private static final ModConfigSpec.IntValue SIM_ROLLS_PER_STRUCTURE;
     private static final ModConfigSpec.BooleanValue SIM_FALLBACK_TO_REAL_LOCATE;
     private static final ModConfigSpec.BooleanValue SIM_TEMPORARY_NORMAL_DIFFICULTY;
+    private static final ModConfigSpec.BooleanValue SIM_CAPTURE_PREVIEWS;
+    private static final ModConfigSpec.IntValue SIM_PREVIEW_IMAGE_SIZE;
     private static final ModConfigSpec.BooleanValue HINT_UNCAPTURED_ON_LOGIN;
     private static final ModConfigSpec.BooleanValue REDIRECT_EXPORT_TO_CAPTURE_WHEN_UNCAPTURED;
 
@@ -106,6 +108,18 @@ public final class JeiStructuresConfig {
                         "若当前存档处于和平难度，模拟采集期间临时切换为普通难度并在结束后恢复，确保敌对 Boss 能正常刷出。"
                 )
                 .define("simTemporaryNormalDifficulty", true);
+        SIM_CAPTURE_PREVIEWS = builder
+                .comment(
+                        "Bake isometric structure appearance preview PNGs into config/jei_structures/structure_previews.cache during singleplayer/integrated-server simulated capture.",
+                        "单人或集成服务端模拟采集期间，是否顺手离屏烘焙结构等轴测外观预览图至独立文件 config/jei_structures/structure_previews.cache。"
+                )
+                .define("simCapturePreviews", true);
+        SIM_PREVIEW_IMAGE_SIZE = builder
+                .comment(
+                        "Square pixel resolution of baked structure appearance preview PNGs.",
+                        "结构外观预览 PNG 的正方形输出分辨率（像素）。"
+                )
+                .defineInRange("simPreviewImageSize", 320, 128, 512);
         HINT_UNCAPTURED_ON_LOGIN = builder
                 .comment(
                         "Show a chat reminder to players when joining a world if structure data has not been captured yet.",
@@ -179,6 +193,14 @@ public final class JeiStructuresConfig {
 
     public static boolean simTemporaryNormalDifficulty() {
         return SIM_TEMPORARY_NORMAL_DIFFICULTY.get();
+    }
+
+    public static boolean simCapturePreviews() {
+        return !COMMON_SPEC.isLoaded() || SIM_CAPTURE_PREVIEWS.get();
+    }
+
+    public static int simPreviewImageSize() {
+        return COMMON_SPEC.isLoaded() ? SIM_PREVIEW_IMAGE_SIZE.get() : 320;
     }
 
     public static boolean hintUncapturedOnLogin() {

@@ -16,4 +16,9 @@ public final class StructureIndexPaths {
     public static Path getBinaryCachePath() {
         return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("structure_index.cache");
     }
+
+    // 独立可选的结构外观预览压缩包（与核心索引分离，避免拖慢启动与网络同步）。
+    public static Path getPreviewCachePath() {
+        return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("structure_previews.cache");
+    }
 }

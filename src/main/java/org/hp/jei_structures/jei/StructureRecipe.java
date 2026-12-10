@@ -165,7 +165,8 @@ public final class StructureRecipe {
 
     private void validateLayoutCache() {
         Minecraft minecraft = Minecraft.getInstance();
-        String key = minecraft.getLanguageManager().getSelected() + '|' + minecraft.options.forceUnicodeFont().get();
+        String key = minecraft.getLanguageManager().getSelected()
+                + '|' + minecraft.options.forceUnicodeFont().get();
         if (!key.equals(layoutKey)) {
             blockLayouts.clear();
             mergedContentHeight = -1;
@@ -327,7 +328,7 @@ public final class StructureRecipe {
     }
 
     public int getTotalContentHeight() {
-        return StructureRecipeCategory.getHeaderContentOffset(this) + getMergedContentHeight() + TOTAL_CONTENT_BOTTOM_GAP;
+        return StructureRecipeCategory.getHeaderContentOffset() + getMergedContentHeight() + TOTAL_CONTENT_BOTTOM_GAP;
     }
 
     public synchronized int getMergedContentHeight() {

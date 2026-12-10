@@ -2,6 +2,7 @@ package org.hp.jei_structures.jei;
 
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
+import mezz.jei.api.gui.handlers.IGuiProperties;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawablesView;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
@@ -13,6 +14,7 @@ import mezz.jei.api.recipe.RecipeIngredientRole;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
@@ -27,7 +29,9 @@ import org.hp.hpslib.layout.JeiLayout;
 import org.hp.hpslib.render.HpslibUiTheme;
 import org.hp.hpslib.render.PanelRenderer;
 import org.hp.jei_structures.JeiStructures;
+import org.hp.jei_structures.client.preview.StructurePreviewSidePanel;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +58,8 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
     private static final int CARD_MARGIN = 4;
     private static final int HEADER_DIVIDER_INSET = 12;
     private static final int CARD_CONTENT_INSET_X = 11;
+    private static final int JEI_FALLBACK_LEFT_MARGIN = 30;
+    private static final int JEI_FALLBACK_TOP_OFFSET = 36;
     private static final ResourceLocation INNER_CARD_TEXTURE = ResourceLocation.fromNamespaceAndPath(JeiStructures.MODID, "textures/gui/inner_card.png");
     private static final int INNER_CARD_TEXTURE_SIZE = 16;
     private static final int INNER_CARD_NINE_SLICE_BORDER = 2;
@@ -111,6 +117,23 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
     @Override
     public void draw(StructureRecipe recipe, IRecipeSlotsView recipeSlotsView, GuiGraphics guiGraphics, double mouseX, double mouseY) {
         drawFixedHeader(recipe, guiGraphics, CONTENT_X, getContentY(recipe));
+        recordJeiSidePreview(recipe, guiGraphics);
+    }
+
+    // 记录当前 JEI 配方窗体左侧锚点，将结构外观图挂靠在主界面外部左侧而非正文滚动区内。
+    private static void recordJeiSidePreview(StructureRecipe recipe, GuiGraphics guiGraphics) {
+        Minecraft minecraft = Minecraft.getInstance();
+        Screen currentScreen = minecraft != null ? minecraft.screen : null;
+        if (currentScreen == null) {
+            return;
+        }
+        Matrix4f matrix = guiGraphics.pose().last().pose();
+        int recipeScreenX = Math.round(matrix.m30());
+        int recipeScreenY = Math.round(matrix.m31());
+        IGuiProperties properties = JeiStructuresPlugin.getGuiProperties(currentScreen);
+        int anchorLeft = properties != null ? properties.guiLeft() : recipeScreenX - JEI_FALLBACK_LEFT_MARGIN;
+        int anchorTop = properties != null ? properties.guiTop() : Math.max(4, recipeScreenY - JEI_FALLBACK_TOP_OFFSET);
+        StructurePreviewSidePanel.recordJeiRecipe(currentScreen, recipe, anchorLeft, anchorTop, recipeScreenY);
     }
 
     @Override
@@ -122,7 +145,8 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
         }
         List<IRecipeSlotDrawable> contentSlots = recipeSlots.getSlots();
         int contentY = getContentY(recipe);
-        ScrollableSlotPanelWidget.builder(CONTENT_X, contentY, CONTENT_WIDTH, getHeight() - contentY)
+        int panelHeight = getHeight() - contentY;
+        ScrollableSlotPanelWidget.builder(CONTENT_X, contentY, CONTENT_WIDTH, panelHeight)
                 .contentHeight(recipe.getTotalContentHeight())
                 .slots(contentSlots, getSlotPlacements(recipe))
                 .contentDrawer((guiGraphics, visibleTop, visibleBottom) ->
@@ -133,10 +157,10 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
 
     static void drawScrollableContents(StructureRecipe recipe, GuiGraphics guiGraphics, int x, int y, int visibleTop, int visibleBottom) {
         Font font = Minecraft.getInstance().font;
-        int currentY = y + CONTENT_PADDING_Y;
         int mergedCardX = x + getCardLeftInset();
-        int mergedCardY = currentY;
         int mergedCardWidth = getCardWidth();
+        int currentY = y + getHeaderContentOffset();
+        int mergedCardY = currentY;
         int mergedCardHeight = recipe.getMergedContentHeight();
         drawInnerCard(guiGraphics, mergedCardX, mergedCardY, mergedCardWidth, mergedCardHeight);
 
@@ -182,7 +206,7 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
 
     static List<SlotPlacement> getSlotPlacements(StructureRecipe recipe) {
         List<SlotPlacement> placements = new ArrayList<>();
-        int currentY = getHeaderContentOffset(recipe);
+        int currentY = getHeaderContentOffset();
         for (StructureRecipe.ContentBlock block : recipe.getContentBlocks()) {
             int blockY = currentY + block.getItemStartY(recipe);
             int ingredientCount = block.slots().size();
@@ -204,7 +228,7 @@ public final class StructureRecipeCategory extends AbstractJeiCategory<Structure
         return getContentWidthWithoutScrollbar() - getCardContentInsetX() * 2;
     }
 
-    static int getHeaderContentOffset(StructureRecipe recipe) {
+    static int getHeaderContentOffset() {
         return CONTENT_PADDING_Y;
     }
 

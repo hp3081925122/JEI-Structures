@@ -8,6 +8,7 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.lighting.LightEngine;
 import org.hp.jei_structures.debug.DebugCaptureOptimizationGuard;
 import org.hp.jei_structures.debug.DebugCaptureTickFreeze;
+import org.hp.jei_structures.debug.DebugStructurePreviewCollector;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -17,11 +18,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(LevelChunk.class)
 public abstract class LevelChunkCaptureMixin {
 
-    // 记录模拟放置与局部唤醒期间真正发生方块写入的区块坐标，还原快照时跳过未改动的缓冲区块。
+    // 记录模拟放置与局部唤醒期间真正发生方块写入的区块坐标，并在开启外观预览采集时顺手记录结构放置方块。
     @Inject(method = "setBlockState", at = @At("HEAD"), remap = false)
     private void jei_structures$trackSimulatedDirtyChunk(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> callbackInfo) {
         if (DebugCaptureTickFreeze.isTrackingSimulatedDirtyChunksOnServerThread()) {
             DebugCaptureTickFreeze.markSimulatedDirtyChunk(((LevelChunk) (Object) this).getPos().toLong());
+            if (DebugStructurePreviewCollector.isRecordingOnServerThread()) {
+                DebugStructurePreviewCollector.recordPlacedBlock(pos, state);
+            }
         }
     }
 
