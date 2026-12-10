@@ -2,22 +2,31 @@ package org.hp.jei_structures.jei;
 
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.gui.handlers.IGlobalGuiHandler;
+import mezz.jei.api.gui.handlers.IGuiProperties;
 import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.recipe.advanced.ISimpleRecipeManagerPlugin;
 import mezz.jei.api.registration.IAdvancedRegistration;
+import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IModIngredientRegistration;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.hp.jei_structures.JeiStructures;
+import org.hp.jei_structures.client.preview.StructurePreviewClientStore;
+import org.hp.jei_structures.client.preview.StructurePreviewSidePanel;
 import org.hp.jei_structures.data.StructureIndexCache;
 import org.hp.jei_structures.data.StructureIndexCacheLoader;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -79,6 +88,18 @@ public final class JeiStructuresPlugin implements IModPlugin {
     }
 
     @Override
+    public void registerGuiHandlers(IGuiHandlerRegistration registration) {
+        // 向 JEI 申报左侧外挂预览框区域，使左侧书签栏自动避让不产生重叠。
+        registration.addGlobalGuiHandler(new IGlobalGuiHandler() {
+            @Override
+            public Collection<Rect2i> getGuiExtraAreas() {
+                Minecraft minecraft = Minecraft.getInstance();
+                return StructurePreviewSidePanel.getExclusionRects(minecraft != null ? minecraft.screen : null);
+            }
+        });
+    }
+
+    @Override
     public void registerAdvanced(IAdvancedRegistration registration) {
         StructureRecipeLookupPlugin plugin = new StructureRecipeLookupPlugin();
         lookupPlugin = plugin;
@@ -122,6 +143,7 @@ public final class JeiStructuresPlugin implements IModPlugin {
             return;
         }
         try {
+            StructurePreviewClientStore.invalidate();
             StructureIndexCache cache = StructureIndexCacheLoader.load();
             List<StructureBiomeIcon> addedBiomes = new ArrayList<>();
             for (StructureBiomeIcon biome : buildBiomeIngredients(cache)) {
@@ -148,6 +170,15 @@ public final class JeiStructuresPlugin implements IModPlugin {
         } catch (Throwable throwable) {
             JeiStructures.LOGGER.error("Failed to synchronize JEI structure index at runtime", throwable);
         }
+    }
+
+    // 通过 JEI 公共屏幕接口读取 RecipesGui 精确外框（含左侧催化剂与选项按钮宽度）。
+    static @Nullable IGuiProperties getGuiProperties(@Nullable Screen screen) {
+        IJeiRuntime currentRuntime = runtime;
+        if (currentRuntime == null || screen == null) {
+            return null;
+        }
+        return currentRuntime.getScreenHelper().getGuiProperties(screen).orElse(null);
     }
 
     public static boolean openStructureRecipe(String structureId) {

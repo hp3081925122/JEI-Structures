@@ -16,5 +16,9 @@ public final class StructureIndexPaths {
     public static Path getBinaryCachePath() {
         return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("structure_index.cache");
     }
+
+    public static Path getPreviewCachePath() {
+        return FMLPaths.CONFIGDIR.get().resolve("jei_structures").resolve("structure_previews.cache");
+    }
 }
 
