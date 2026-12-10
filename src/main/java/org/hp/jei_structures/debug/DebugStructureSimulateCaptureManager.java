@@ -195,7 +195,7 @@ public final class DebugStructureSimulateCaptureManager {
             "kelp", "seagrass", "coral", "water", "lava", "sand", "gravel"
     );
 
-    private static Session activeSession;
+    private static volatile Session activeSession;
 
     private DebugStructureSimulateCaptureManager() {
     }
@@ -251,31 +251,46 @@ public final class DebugStructureSimulateCaptureManager {
         return DebugStructureCaptureTypes.StopResult.active(activeSession.outputRoot);
     }
 
-    public static synchronized void tick(MinecraftServer server) {
-        if (activeSession == null) {
+    // 采集主循环仅在服务端线程执行，禁止在整个 tick/收尾等待期持有类锁，避免单人服与客户端渲染线程互锁。
+    public static void tick(MinecraftServer server) {
+        Session session = activeSession;
+        if (session == null) {
             return;
         }
         try {
-            if (activeSession.tick(server)) {
-                activeSession = null;
+            if (session.tick(server)) {
+                synchronized (DebugStructureSimulateCaptureManager.class) {
+                    if (activeSession == session) {
+                        activeSession = null;
+                    }
+                }
             }
         } catch (Exception exception) {
             JeiStructures.LOGGER.error("Simulated structure capture failed while ticking", exception);
             try {
-                activeSession.fail(exception);
+                session.fail(exception);
             } catch (Exception nested) {
                 JeiStructures.LOGGER.error("Simulated structure capture failed while cleaning up", nested);
             } finally {
-                activeSession = null;
+                synchronized (DebugStructureSimulateCaptureManager.class) {
+                    if (activeSession == session) {
+                        activeSession = null;
+                    }
+                }
             }
         }
     }
 
-    public static synchronized void recordJoinedEntity(Entity entity, Level level) {
-        if (activeSession == null) {
+    // 仅处理服务端世界实体加入事件；客户端事件在加锁前直接返回，避免跨维切图时渲染线程竞争类锁。
+    public static void recordJoinedEntity(Entity entity, Level level) {
+        if (level == null || level.isClientSide()) {
             return;
         }
-        activeSession.recordJoinedEntity(entity, level);
+        Session session = activeSession;
+        if (session == null) {
+            return;
+        }
+        session.recordJoinedEntity(entity, level);
     }
 
     // 服务器停止时兜底清理未结束的采集会话与工作线程，避免跨存档残留全局状态。
@@ -284,6 +299,8 @@ public final class DebugStructureSimulateCaptureManager {
         activeSession = null;
         if (session != null) {
             try {
+                DebugStructurePreviewCollector.clear();
+                StructurePreviewBakeBridge.cancelSession();
                 session.cancelAsyncTasks();
                 session.workerExecutor.shutdownNow();
             } catch (Exception exception) {
@@ -384,6 +401,8 @@ public final class DebugStructureSimulateCaptureManager {
         private long wakeProbeMillis;
         private long cleanupAndWriteMillis;
         private long autoExportMillis;
+        private int bakedPreviewCount;
+        private boolean previewSessionFlushed;
         private Path exportedCachePath;
         private boolean autoExportSucceeded;
 
@@ -432,6 +451,7 @@ public final class DebugStructureSimulateCaptureManager {
             player.setDeltaMovement(Vec3.ZERO);
             player.fallDistance = 0.0F;
             DebugCaptureTickFreeze.setProtectedPlayer(this.playerId);
+            StructurePreviewBakeBridge.beginSession();
             DebugCaptureChunkTickets.clearCapturedChunks();
             DebugCaptureOptimizationGuard.enable(this.playerId);
             DebugStructureCheckConcurrency.enable();
@@ -847,6 +867,9 @@ public final class DebugStructureSimulateCaptureManager {
                     // 先注册 StructureStart 与区块引用，确保放置期与唤醒期的 StructureManager 查询生效。
                     registerStructureInChunks(level, currentAttempt.target.structure(), start, currentAttempt.placeChunks);
                     DebugCaptureTickFreeze.beginSimulatedDirtyTracking();
+                    if (currentAttempt.currentRoll == 1 && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
+                        DebugStructurePreviewCollector.beginCapture();
+                    }
                     currentAttempt.placeChunkCursor = 0;
                     currentAttempt.placeRandom = RandomSource.create(level.getSeed() ^ ((long) currentAttempt.currentRoll * 0x517CC1B727220A95L) ^ start.getChunkPos().toLong());
                 } else {
@@ -869,6 +892,19 @@ public final class DebugStructureSimulateCaptureManager {
             if (isSimulatedPlacement) {
                 box = resolvePostPlaceBoundingBox(level, start, box, currentAttempt.placeChunks, currentAttempt.preExistingBlockEntities);
                 currentAttempt.activeBox = box;
+            }
+            // 放置完成后、唤醒探测与区块还原前，提取紧凑表面快照交给客户端离屏异步烘焙预览图。
+            if (currentAttempt.currentRoll == 1 && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
+                DebugStructurePreviewSnapshot previewSnapshot = DebugStructurePreviewCollector.finishAndBuildSnapshot(
+                        currentAttempt.target.structureId().toString(),
+                        level,
+                        box,
+                        start,
+                        isSimulatedPlacement
+                );
+                StructurePreviewBakeBridge.submit(previewSnapshot);
+            } else {
+                DebugStructurePreviewCollector.clear();
             }
             BoundingBox scanBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : box;
 
@@ -1737,6 +1773,7 @@ public final class DebugStructureSimulateCaptureManager {
             summary.addProperty("cleanup_and_write_ms", cleanupAndWriteMillis);
             summary.addProperty("auto_export_success", autoExportSucceeded);
             summary.addProperty("auto_export_ms", autoExportMillis);
+            summary.addProperty("baked_preview_count", bakedPreviewCount);
             summary.addProperty("auto_export_cache_path", exportedCachePath != null ? exportedCachePath.toString() : "");
 
             JsonObject bySource = new JsonObject();
@@ -1807,6 +1844,11 @@ public final class DebugStructureSimulateCaptureManager {
             } finally {
                 cleanupSession();
             }
+            // 在自动导出成品索引并触发 JEI/EMI 热同步前，先刷盘本轮离屏烘焙的结构外观预览包。
+            if (!previewSessionFlushed) {
+                previewSessionFlushed = true;
+                bakedPreviewCount = StructurePreviewBakeBridge.finishSessionAndFlush(60_000L);
+            }
             // 采集并清理完毕后自动合并所有 exports 批次，直接生成最终成品 structure_index.cache，玩家无需手动移动任何文件。
             Exception exportError = null;
             if (!completedStructureIds.isEmpty() || !Files.exists(StructureIndexPaths.getBinaryCachePath())) {
@@ -1873,6 +1915,7 @@ public final class DebugStructureSimulateCaptureManager {
             endWakeProbeWindow();
             DebugCaptureTickFreeze.clearProtectedPlayer();
             DebugCaptureTickFreeze.clearSimulatedDirtyTracking();
+            DebugStructurePreviewCollector.clear();
             cancelAsyncTasks();
             workerExecutor.shutdownNow();
             releaseExternalTickets(currentPlanned);
