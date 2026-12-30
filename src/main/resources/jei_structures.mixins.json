@@ -3,7 +3,6 @@
   "minVersion": "0.8",
   "package": "org.hp.jei_structures.mixin",
   "compatibilityLevel": "JAVA_21",
-  "refmap": "jei_structures.refmap.json",
   "mixins": [
     "BlockEntityTickFreezeMixin",
     "ChunkAccessCaptureMixin",
@@ -15,6 +14,7 @@
     "EndDragonFightFreezeMixin",
     "LevelCaptureMixin",
     "LevelChunkCaptureMixin",
+    "StructureNoOverlapCaptureMixin",
     "LevelTicksFreezeMixin",
     "LivingEntityPushFreezeMixin",
     "MinecraftServerSprintMixin",

@@ -18,6 +18,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(LevelChunk.class)
 public abstract class LevelChunkCaptureMixin {
 
+    // 回滚用的脏区块在入口标记。这里只用真正改变过状态的返回值判断本轮是否落块。
+    @Inject(method = "setBlockState", at = @At("RETURN"), remap = false)
+    private void jei_structures$confirmBlockChange(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> ci) {
+        if (ci.getReturnValue() != null) {
+            DebugCaptureTickFreeze.recordSimulatedBlockChange();
+        }
+    }
+
     // 记录模拟放置与局部唤醒期间真正发生方块写入的区块坐标，并在开启外观预览采集时顺手记录结构放置方块。
     @Inject(method = "setBlockState", at = @At("HEAD"), remap = false)
     private void jei_structures$trackSimulatedDirtyChunk(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> callbackInfo) {

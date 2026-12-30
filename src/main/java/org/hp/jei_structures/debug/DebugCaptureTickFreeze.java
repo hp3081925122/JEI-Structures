@@ -3,6 +3,7 @@ package org.hp.jei_structures.debug;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -29,7 +30,8 @@ public final class DebugCaptureTickFreeze {
     private static volatile LevelTicks<Block> wakeBlockTicks;
     private static volatile UUID protectedPlayerId;
     private static volatile TickPace tickPace = TickPace.NORMAL;
-    private static volatile boolean placingSimulatedStructure;
+    private static ResourceLocation simulatedStructureId;
+    private static boolean simulatedBlockChanged;
     private static boolean insideFilteredProcessBlockInfos;
     private static boolean trackingSimulatedDirtyChunks;
     private static final LongOpenHashSet SIMULATED_DIRTY_CHUNKS = new LongOpenHashSet();
@@ -45,7 +47,8 @@ public final class DebugCaptureTickFreeze {
         exitWakeProbe();
         clearProtectedPlayer();
         tickPace = TickPace.NORMAL;
-        placingSimulatedStructure = false;
+        simulatedStructureId = null;
+        simulatedBlockChanged = false;
         insideFilteredProcessBlockInfos = false;
         trackingSimulatedDirtyChunks = false;
         SIMULATED_DIRTY_CHUNKS.clear();
@@ -71,12 +74,26 @@ public final class DebugCaptureTickFreeze {
     }
 
     // 标记当前正处于模拟结构 placeInChunk 批量写方块期间，屏蔽真实世界生成期本不执行的运行时寻路广播与 POI 写入。
-    public static void setPlacingSimulatedStructure(boolean placing) {
-        placingSimulatedStructure = placing;
+    public static void setPlacingSimulatedStructure(ResourceLocation id) {
+        simulatedStructureId = id;
     }
 
     public static boolean isPlacingSimulatedStructureOnServerThread() {
-        return placingSimulatedStructure && isFrozenOnServerThread();
+        return isFrozenOnServerThread() && simulatedStructureId != null;
+    }
+
+    public static boolean isSimulating(ResourceLocation id) {
+        return isFrozenOnServerThread() && simulatedStructureId != null && simulatedStructureId.equals(id);
+    }
+
+    public static void recordSimulatedBlockChange() {
+        if (isPlacingSimulatedStructureOnServerThread()) {
+            simulatedBlockChanged = true;
+        }
+    }
+
+    public static boolean hasSimulatedBlockChange() {
+        return simulatedBlockChanged;
     }
 
     // 防止 StructureTemplate.processBlockInfos 前置包围盒裁切递归重入。
@@ -91,6 +108,7 @@ public final class DebugCaptureTickFreeze {
     // 开启模拟结构的脏区块追踪，仅对真正被写入过方块的区块执行快照还原。
     public static void beginSimulatedDirtyTracking() {
         SIMULATED_DIRTY_CHUNKS.clear();
+        simulatedBlockChanged = false;
         trackingSimulatedDirtyChunks = true;
     }
 
