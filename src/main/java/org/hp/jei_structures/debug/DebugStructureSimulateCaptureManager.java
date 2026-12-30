@@ -867,7 +867,7 @@ public final class DebugStructureSimulateCaptureManager {
                     // 先注册 StructureStart 与区块引用，确保放置期与唤醒期的 StructureManager 查询生效。
                     registerStructureInChunks(level, currentAttempt.target.structure(), start, currentAttempt.placeChunks);
                     DebugCaptureTickFreeze.beginSimulatedDirtyTracking();
-                    if (currentAttempt.currentRoll == 1 && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
+                    if (!currentAttempt.hasSuccessfulRoll && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
                         DebugStructurePreviewCollector.beginCapture();
                     }
                     currentAttempt.placeChunkCursor = 0;
@@ -876,16 +876,33 @@ public final class DebugStructureSimulateCaptureManager {
                     currentAttempt.scanBox = box;
                     currentAttempt.preExistingBlockEntities = Set.of();
                 }
-                // 清场完毕后才开启 EntityJoinLevelEvent 采集，彻底阻断 LOAD_CHUNKS 期周边原生生物串入当前结构。
-                recordingJoinedEntities = true;
             }
 
+            // 清场后开启实体采集，分帧放置的间隙暂停，避免周边实体混入本轮结果。
+            recordingJoinedEntities = true;
             // 分帧放置超大结构的多个区块，避免单 tick 阻塞过久触发专用服务端 Watchdog。
             if (isSimulatedPlacement && currentAttempt.placeChunkCursor < currentAttempt.placeChunks.size()) {
                 placeStructureSlice(level, start, currentAttempt.placeChunks, currentAttempt.placeRandom);
-                if (currentAttempt.placeChunkCursor < currentAttempt.placeChunks.size()) {
+                if (currentAttempt.placementFailure == null && currentAttempt.placeChunkCursor < currentAttempt.placeChunks.size()) {
+                    recordingJoinedEntities = false;
                     return false;
                 }
+            }
+
+            // 不用战利品或怪物数量判断成功，纯建筑和只生成实体的模板同样有效。
+            if (isSimulatedPlacement) {
+                if (currentAttempt.placementFailure == null && !DebugCaptureTickFreeze.hasSimulatedBlockChange() && !currentAttempt.placedEntity) {
+                    currentAttempt.placementFailure = "no_block_change_or_entity";
+                }
+                if (currentAttempt.placementFailure != null) {
+                    recordingJoinedEntities = false;
+                    DebugStructurePreviewCollector.clear();
+                    JeiStructures.LOGGER.warn("[JEI_SIM] Rejected placement: structure={} source={} roll={} reason={}",
+                            currentAttempt.target.structureId(), currentAttempt.source, currentAttempt.currentRoll, currentAttempt.placementFailure);
+                    enterPhase(Phase.CLEANUP_AND_WRITE);
+                    return false;
+                }
+                currentAttempt.aggregate.mobIds.addAll(currentAttempt.placementMobs);
             }
 
             // 模拟放置后基于更新后的片段包围盒与新增方块实体修正有效高度框，确保玩家传送与唤醒窗口落在真实结构高度。
@@ -894,7 +911,7 @@ public final class DebugStructureSimulateCaptureManager {
                 currentAttempt.activeBox = box;
             }
             // 放置完成后、唤醒探测与区块还原前，提取紧凑表面快照交给客户端离屏异步烘焙预览图。
-            if (currentAttempt.currentRoll == 1 && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
+            if (!currentAttempt.hasSuccessfulRoll && StructurePreviewBakeBridge.isPreviewBakingEnabled()) {
                 DebugStructurePreviewSnapshot previewSnapshot = DebugStructurePreviewCollector.finishAndBuildSnapshot(
                         currentAttempt.target.structureId().toString(),
                         level,
@@ -906,6 +923,7 @@ public final class DebugStructureSimulateCaptureManager {
             } else {
                 DebugStructurePreviewCollector.clear();
             }
+            currentAttempt.hasSuccessfulRoll = true;
             BoundingBox scanBox = currentAttempt.scanBox != null ? currentAttempt.scanBox : box;
 
             // 传送玩家至结构中心附近，确保后续区块实体与玩家邻近判定有效。
@@ -1027,6 +1045,16 @@ public final class DebugStructureSimulateCaptureManager {
                 releaseExternalTickets(currentPlanned);
             }
 
+            // 所有轮次均失败时只写失败清单。区块和票据仍经过上面的统一恢复流程。
+            if (!currentAttempt.hasSuccessfulRoll) {
+                recordFailure(currentAttempt.target, "sim_place", currentAttempt.placementFailure, level.dimension(), currentAttempt.activeBox.getCenter());
+                dimensionCaptureCompleted++;
+                currentPlanned = null;
+                currentAttempt = null;
+                enterPhase(Phase.PREPARE_ITEM);
+                return false;
+            }
+
             // 写出与 debug_capture_quick 完全兼容的结构数据文件。
             writeCurrentStructureFiles();
             completedStructureIds.add(currentAttempt.target.structureId().toString());
@@ -1117,7 +1145,7 @@ public final class DebugStructureSimulateCaptureManager {
             int maxY = level.getMaxBuildHeight() - 1;
             long deadline = System.nanoTime() + PLACE_TICK_BUDGET_NANOS;
             int placedInTick = 0;
-            DebugCaptureTickFreeze.setPlacingSimulatedStructure(true);
+            DebugCaptureTickFreeze.setPlacingSimulatedStructure(currentAttempt.target.structureId());
             try {
                 while (currentAttempt.placeChunkCursor < placeChunks.size()) {
                     if (placedInTick > 0 && System.nanoTime() >= deadline) {
@@ -1135,18 +1163,20 @@ public final class DebugStructureSimulateCaptureManager {
                     try {
                         start.placeInChunk(level, level.structureManager(), generator, random, chunkBounds, chunkPos);
                     } catch (Throwable throwable) {
+                        currentAttempt.placementFailure = "place_exception_" + throwable.getClass().getSimpleName();
                         JeiStructures.LOGGER.warn(
                                 "[JEI_SIM] Structure placeInChunk threw: structure={} chunk={} error={}",
                                 currentAttempt.target.structureId(),
                                 chunkPos,
                                 throwable.toString()
                         );
+                        break;
                     }
                     placedInTick++;
                     DebugCaptureStallWatchdog.markProgress();
                 }
             } finally {
-                DebugCaptureTickFreeze.setPlacingSimulatedStructure(false);
+                DebugCaptureTickFreeze.setPlacingSimulatedStructure(null);
             }
         }
 
@@ -1584,13 +1614,17 @@ public final class DebugStructureSimulateCaptureManager {
         }
 
         private void recordJoinedEntity(Entity entity, Level level) {
-            if (!recordingJoinedEntities || currentAttempt == null || !(entity instanceof LivingEntity livingEntity) || entity instanceof Player || entity instanceof ArmorStand) {
+            if (!recordingJoinedEntities || currentAttempt == null || entity instanceof Player || level != currentAttempt.level || currentAttempt.activeBox == null) {
+                return;
+            }
+            boolean placing = DebugCaptureTickFreeze.isPlacingSimulatedStructureOnServerThread();
+            if (placing && !currentAttempt.placedEntity && currentAttempt.scanBox.isInside(entity.blockPosition())) {
+                currentAttempt.placedEntity = true;
+            }
+            if (!(entity instanceof LivingEntity livingEntity) || entity instanceof ArmorStand) {
                 return;
             }
             if (StructureCaptureEntityFilter.isNaturalSpawn(livingEntity)) {
-                return;
-            }
-            if (level != currentAttempt.level || currentAttempt.activeBox == null) {
                 return;
             }
             if (currentAttempt.source == PlanSource.REAL_FALLBACK) {
@@ -1606,7 +1640,12 @@ public final class DebugStructureSimulateCaptureManager {
             }
             ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(livingEntity.getType());
             if (entityId != null) {
-                currentAttempt.aggregate.mobIds.add(entityId.toString());
+                if (placing) {
+                    currentAttempt.placedEntity = true;
+                    currentAttempt.placementMobs.add(entityId.toString());
+                } else {
+                    currentAttempt.aggregate.mobIds.add(entityId.toString());
+                }
             }
         }
 
@@ -2157,6 +2196,10 @@ public final class DebugStructureSimulateCaptureManager {
         private boolean chunkLoadStarted;
         private long chunkLoadStartMillis;
         private boolean placementPrepared;
+        private boolean placedEntity;
+        private boolean hasSuccessfulRoll;
+        private String placementFailure;
+        private final Set<String> placementMobs = new LinkedHashSet<>();
         private int placeChunkCursor;
         private RandomSource placeRandom;
         private BoundingBox scanBox;
@@ -2192,6 +2235,9 @@ public final class DebugStructureSimulateCaptureManager {
             this.ticketChunks = nextTicketChunks;
             this.chunkLoadStarted = false;
             this.placementPrepared = false;
+            this.placedEntity = false;
+            this.placementFailure = null;
+            this.placementMobs.clear();
             this.placeChunkCursor = 0;
             this.placeRandom = null;
             this.scanBox = null;

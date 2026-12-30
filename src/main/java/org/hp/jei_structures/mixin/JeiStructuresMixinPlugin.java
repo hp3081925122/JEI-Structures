@@ -21,6 +21,9 @@ public final class JeiStructuresMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".StructureNoOverlapCaptureMixin")) {
+            return LoadingModList.get().getModFileById("structurenooverlap") != null;
+        }
         if (mixinClassName.startsWith("org.hp.jei_structures.mixin.emi.")) {
             return LoadingModList.get().getModFileById("emi") != null;
         }

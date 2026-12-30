@@ -28,6 +28,7 @@
     "ServerGamePacketListenerCaptureSyncMixin",
     "ServerLevelTickFreezeMixin",
     "StructureCheckConcurrencyMixin",
+    "StructureNoOverlapCaptureMixin",
     "StructureTemplateCaptureMixin",
     "StructureTemplatePaletteConcurrencyMixin",
     "ThreadedLevelLightEngineCaptureMixin"
