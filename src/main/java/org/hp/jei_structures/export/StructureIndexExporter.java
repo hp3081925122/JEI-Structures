@@ -175,7 +175,10 @@ public final class StructureIndexExporter {
 
         Identifier startPool = getIdentifier(structureJson, "start_pool");
         if (startPool != null) {
-            collectTemplatesFromPool(exportContext, startPool, templateIds, new LinkedHashSet<>(), new LinkedHashSet<>());
+            JsonElement size = structureJson.get("size");
+            int maxDepth = size != null && size.isJsonPrimitive() && size.getAsJsonPrimitive().isNumber()
+                    ? Math.max(0, size.getAsInt()) : Integer.MAX_VALUE;
+            collectTemplatesFromPool(exportContext, startPool, templateIds, maxDepth);
         }
         JeiStructures.LOGGER.debug("Structure {} start pool: {}, template count: {}", structureId, startPool, templateIds.size());
 
@@ -1148,74 +1151,87 @@ public final class StructureIndexExporter {
         }
     }
 
-    private static void collectTemplatesFromPool(ExportSessionContext exportContext, Identifier poolId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
-        if (!visitedPools.add(poolId.toString())) {
-            return;
-        }
-        JsonObject poolJson = exportContext.readPoolJson(poolId);
-        if (poolJson == null) {
-            return;
-        }
-        JsonArray elements = getArray(poolJson, "elements");
-        if (elements == null) {
-            return;
-        }
-        for (JsonElement element : elements) {
-            if (!element.isJsonObject()) {
-                continue;
+    // 按拼接层级广度优先遍历。模板只解析一次，池和模板分别去重，环形连接不会反复入队。
+    private static void collectTemplatesFromPool(ExportSessionContext context, Identifier startPool, Set<String> templateIds, int maxDepth) {
+        Set<Identifier> visited = new LinkedHashSet<>();
+        Set<Identifier> layer = Set.of(startPool);
+        for (int depth = 0; !layer.isEmpty(); depth++) {
+            Set<Identifier> children = new LinkedHashSet<>();
+            for (Identifier poolId : layer) {
+                if (!visited.add(poolId)) {
+                    continue;
+                }
+                JsonObject pool = context.readPoolJson(poolId);
+                if (pool == null) {
+                    continue;
+                }
+                JsonArray elements = getArray(pool, "elements");
+                if (elements == null) {
+                    continue;
+                }
+                for (JsonElement weighted : elements) {
+                    if (weighted.isJsonObject()) {
+                        JsonObject element = getObject(weighted.getAsJsonObject(), "element");
+                        if (element != null) {
+                            collectTemplatesFromPoolElement(context, element, templateIds, children, maxDepth > 0 && depth <= maxDepth);
+                        }
+                    }
+                }
             }
-            JsonObject weighted = element.getAsJsonObject();
-            JsonObject poolElement = getObject(weighted, "element");
-            if (poolElement != null) {
-                collectTemplatesFromPoolElement(exportContext, poolElement, templateIds, visitedPools, scannedTemplates);
+            // 与原版拼图放置一致，每个连接只取一次备用池，达到最大深度后仅允许备用收尾片段。
+            layer = new LinkedHashSet<>();
+            for (Identifier child : children) {
+                if (depth < maxDepth) {
+                    layer.add(child);
+                }
+                JsonObject pool = context.readPoolJson(child);
+                Identifier fallback = pool == null ? null : getIdentifier(pool, "fallback");
+                if (isUsablePool(fallback)) {
+                    layer.add(fallback);
+                }
             }
+            layer.removeAll(visited);
         }
     }
 
-    private static void collectTemplatesFromPoolElement(ExportSessionContext exportContext, JsonObject element, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
-        String elementType = getString(element, "element_type");
-        if ("minecraft:single_pool_element".equals(elementType) || "minecraft:legacy_single_pool_element".equals(elementType)) {
-            Identifier location = getIdentifier(element, "location");
-            if (location != null && !"minecraft:empty".equals(location.toString())) {
-                templateIds.add(location.toString());
-                collectChildPoolsFromTemplate(exportContext, location, templateIds, visitedPools, scannedTemplates);
-            }
-            return;
-        }
-        if ("minecraft:list_pool_element".equals(elementType)) {
-            JsonArray children = getArray(element, "elements");
-            if (children == null) {
-                return;
-            }
-            for (JsonElement child : children) {
-                if (child.isJsonObject()) {
-                    collectTemplatesFromPoolElement(exportContext, child.getAsJsonObject(), templateIds, visitedPools, scannedTemplates);
+    private static boolean isUsablePool(Identifier id) {
+        return id != null && !id.getPath().isEmpty() && !"minecraft:empty".equals(id.toString());
+    }
+
+    private static void collectTemplatesFromPoolElement(ExportSessionContext context, JsonObject element, Set<String> templateIds,
+                                                         Set<Identifier> nextPools, boolean expand) {
+        String type = getString(element, "element_type");
+        if ("minecraft:single_pool_element".equals(type) || "minecraft:legacy_single_pool_element".equals(type)) {
+            Identifier id = getIdentifier(element, "location");
+            if (isUsablePool(id) && templateIds.add(id.toString()) && expand) {
+                TemplateScanResult result = context.scanTemplate(id);
+                if (result != null) {
+                    nextPools.addAll(result.childPools);
                 }
             }
             return;
         }
-        Identifier projectionPool = getIdentifier(element, "pool");
-        if (projectionPool != null) {
-            collectTemplatesFromPool(exportContext, projectionPool, templateIds, visitedPools, scannedTemplates);
-        }
-    }
-
-    private static void collectChildPoolsFromTemplate(ExportSessionContext exportContext, Identifier templateId, Set<String> templateIds, Set<String> visitedPools, Set<String> scannedTemplates) {
-        if (templateId == null || !scannedTemplates.add(templateId.toString())) {
+        if ("minecraft:list_pool_element".equals(type)) {
+            JsonArray children = getArray(element, "elements");
+            if (children != null) {
+                for (JsonElement child : children) {
+                    if (child.isJsonObject()) {
+                        collectTemplatesFromPoolElement(context, child.getAsJsonObject(), templateIds, nextPools, expand);
+                    }
+                }
+            }
             return;
         }
-        TemplateScanResult scanned = exportContext.scanTemplate(templateId);
-        if (scanned == null || scanned.childPools.isEmpty()) {
-            return;
-        }
-        for (Identifier childPool : scanned.childPools) {
-            collectTemplatesFromPool(exportContext, childPool, templateIds, visitedPools, scannedTemplates);
+        Identifier child = getIdentifier(element, "pool");
+        if (expand && isUsablePool(child)) {
+            nextPools.add(child);
         }
     }
 
     private static TemplateScanResult parseTemplate(Identifier templateId, CompoundTag root, ExportSessionContext exportContext) {
         TemplateScanResult result = new TemplateScanResult();
         List<String> palette = readTemplatePalette(root);
+        boolean[] checkedStates = new boolean[palette.size()];
 
         ListTag blocks = root.getListOrEmpty("blocks");
         for (int index = 0; index < blocks.size(); index++) {
@@ -1226,16 +1242,19 @@ public final class StructureIndexExporter {
             CompoundTag block = blockOptional.get();
             int stateIndex = block.getIntOr("state", -1);
             String blockId = stateIndex >= 0 && stateIndex < palette.size() ? palette.get(stateIndex) : "";
-            addSpecialDisplayBlock(blockId, result);
-            CompoundTag blockEntity = block.getCompound("nbt").orElse(null);
-            if (blockId.isEmpty() || blockEntity == null) {
-                continue;
+            if (!blockId.isEmpty() && !checkedStates[stateIndex]) {
+                checkedStates[stateIndex] = true;
+                addSpecialDisplayBlock(blockId, result);
             }
-            if ("minecraft:jigsaw".equals(blockId)) {
+            CompoundTag blockEntity = block.getCompound("nbt").orElse(null);
+            if (blockEntity != null && ("minecraft:jigsaw".equals(blockId) || "minecraft:jigsaw".equals(blockEntity.getStringOr("id", "")))) {
                 Identifier childPool = getNbtIdentifier(blockEntity, "pool");
-                if (childPool != null) {
+                if (isUsablePool(childPool)) {
                     result.childPools.add(childPool);
                 }
+            }
+            if (blockId.isEmpty() || blockEntity == null) {
+                continue;
             }
             addSpawner(templateId, blockId, blockEntity, result, exportContext);
             addLootBinding(templateId, blockId, blockEntity, result, exportContext);
